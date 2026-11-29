@@ -15,6 +15,7 @@ anlegen – genau die Nummer aus `src-tauri/Cargo.toml`, ohne „v“.
 ### Verbessert
 
 - **Filmleiste reagiert schneller:** Nach schnellem Scrollen erscheinen die Vorschaubilder dort, wo man anhält, zuerst – statt erst alle, an denen man vorbeigescrollt ist. Die Arbeit im Hintergrund wartet so lange.
+- **Vorschaubilder erscheinen nach dem Öffnen schneller:** Die großen Bilder zum Vorblättern werden erst geladen, wenn die sichtbaren Vorschaubilder der Filmleiste da sind – vorher standen diese hinter bis zu 13 großen Bildern an.
 - **Vorschaubilder werden im Hintergrund vorbereitet:** Nach dem Öffnen eines Shootings erstellt ShotSort nach und nach die Vorschaubilder aller Bilder, ab dem aktuellen Bild. Danach ist das Scrollen überall sofort flüssig. Die Schärfe-Bewertung legt sie gleich mit an, ohne doppelte Arbeit.
 - **Hintergrundarbeit wird angezeigt:** Unten in der Leiste steht „Bilder werden vorbereitet · 340 von 1.200“, solange Vorschaubilder und Schärfe-Bewertung laufen (erst ab 2 Sekunden Dauer). Der Filter „Möglicherweise unscharf“ zeigt „Bewertung läuft“, bis alle Bilder bewertet sind. Beim Fortsetzen einer Sitzung zählt er nur, was wirklich noch fehlt – Schärfe-Werte werden laufend gesichert, vorhandene Vorschaubilder übersprungen.
 - **Kleinerer Vorschau-Speicher bei RAW-Dateien:** Die große eingebettete Vorschau (2–8 MB je Bild) wird nur noch gespeichert, wenn ein Bild wirklich groß angezeigt wird – nicht mehr für jedes Bild, das im Hintergrund bewertet wird.

@@ -359,10 +359,17 @@ export function mount(root) {
       if (list[pos + k] != null) order.push(list[pos + k]);
       if (k <= 3 && list[pos - k] != null) order.push(list[pos - k]);
     }
-    for (const i of order) {
+    for (const [k, i] of order.entries()) {
       if (token !== preloadToken) return;
       const it = S.items[i];
       if (S.previews.has(it.id)) continue;
+      // Das direkt nächste Bild sofort, die übrigen erst, wenn die sichtbaren Vorschaubilder
+      // der Filmleiste da sind – sonst stehen die kleinen Vorschaubilder hinter mehreren großen
+      // Bildern an (Datenträger und Bildverarbeitung sind dieselben)
+      if (k > 0) {
+        while (token === preloadToken && S.thumbLoad?.() > 0) await new Promise((r) => setTimeout(r, 100));
+        if (token !== preloadToken) return;
+      }
       try {
         const pv = await api.preview(it);
         S.previews.set(it.id, pv);
