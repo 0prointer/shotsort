@@ -241,6 +241,37 @@ fn upright(img: DynamicImage, p: &Preview, main: Option<&Path>) -> DynamicImage 
     }
 }
 
+/// Bild laden, so wie es die Oberfläche anzeigen würde – aber ohne die große RAW-Vorschau
+/// als Datei im Vorschau-Speicher abzulegen (sie ist 2–8 MB groß). Für Vorschaubilder und die
+/// Schärfe-Bewertung genügt sie im Arbeitsspeicher. Als Datei entsteht sie erst, wenn das Bild
+/// wirklich groß angezeigt wird (`preview`). Liegt sie schon als Datei vor, wird diese genommen.
+fn load_for_analysis(
+    cache: &Path,
+    raw: Option<&Path>,
+    main: Option<&Path>,
+) -> Result<(DynamicImage, Preview), String> {
+    if let (None, Some(raw)) = (main, raw) {
+        let out = cache.join(format!("{}.jpg", cache_key(raw, "raw")));
+        if !out.exists() {
+            let data =
+                fs::read(raw).map_err(|e| format!("RAW konnte nicht gelesen werden: {e}"))?;
+            let (s, e) = find_largest_jpeg(&data)
+                .ok_or("In dieser RAW-Datei wurde keine Vorschau gefunden")?;
+            let img = image::load_from_memory_with_format(&data[s..e], ImageFormat::Jpeg)
+                .map_err(|e| format!("Bild konnte nicht gelesen werden: {e}"))?;
+            // dieselben Angaben, die `preview` liefern würde (Pfad und Drehung)
+            let p = Preview {
+                src: out.to_string_lossy().to_string(),
+                rotate: raw_rotation(raw),
+            };
+            return Ok((img, p));
+        }
+    }
+    let p = preview(cache, raw, main)?;
+    let img = image::open(&p.src).map_err(|e| format!("Bild konnte nicht gelesen werden: {e}"))?;
+    Ok((img, p))
+}
+
 /// Wo das Vorschaubild für die Filmleiste liegt.
 fn thumb_path(cache: &Path, raw: Option<&Path>, main: Option<&Path>) -> Result<PathBuf, String> {
     let key_src = raw.or(main).ok_or("Keine Datei")?;
@@ -260,9 +291,7 @@ fn save_thumb(
 pub fn thumb(cache: &Path, raw: Option<&Path>, main: Option<&Path>) -> Result<String, String> {
     let out = thumb_path(cache, raw, main)?;
     if !out.exists() {
-        let p = preview(cache, raw, main)?;
-        let img =
-            image::open(&p.src).map_err(|e| format!("Bild konnte nicht gelesen werden: {e}"))?;
+        let (img, p) = load_for_analysis(cache, raw, main)?;
         save_thumb(&img, &p, main, &out)?;
     }
     Ok(out.to_string_lossy().to_string())
@@ -409,15 +438,17 @@ pub fn focus_mask(cache: &Path, raw: Option<&Path>, main: Option<&Path>) -> Resu
 /// fokussierte Bilder haben dagegen nirgends scharfe Kacheln.
 /// Das Ergebnis wird zwischengespeichert, damit jedes Bild nur einmal berechnet wird.
 pub fn sharpness(cache: &Path, raw: Option<&Path>, main: Option<&Path>) -> Result<f32, String> {
-    let p = preview(cache, raw, main)?;
-    let out = cache.join(format!("{}.txt", cache_key(Path::new(&p.src), "sharp1")));
+    // Schlüssel aus der Originaldatei (Pfad, Größe, Änderungszeit) – unabhängig davon, ob die
+    // große RAW-Vorschau schon als Datei vorliegt. Bewertet wird dasselbe Bild wie bisher.
+    let key_src = raw.or(main).ok_or("Keine Datei")?;
+    let out = cache.join(format!("{}.txt", cache_key(key_src, "sharp2")));
     if let Some(v) = fs::read_to_string(&out)
         .ok()
         .and_then(|s| s.trim().parse::<f32>().ok())
     {
         return Ok(v);
     }
-    let img = image::open(&p.src).map_err(|e| e.to_string())?;
+    let (img, p) = load_for_analysis(cache, raw, main)?;
     // Das Bild ist ohnehin geladen: Vorschaubild für die Filmleiste gleich mit speichern,
     // dann ist es da, bevor man hinscrollt (Fehler hier sind egal – dann entsteht es später)
     if let Ok(t) = thumb_path(cache, raw, main) {
