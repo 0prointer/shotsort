@@ -17,6 +17,9 @@ import * as finish from './views/finish.js';
 import * as settings from './views/settings.js';
 import * as trash from './views/trash.js';
 
+// Zeitmessung (Strg+Umschalt+D): alle Skripte geladen
+(window.__boot ||= {}).main = performance.timeOrigin + performance.now();
+
 const views = { start, loading, empty, sorter, finish, settings, trash };
 let current = null;
 let currentName = null;
@@ -92,6 +95,7 @@ async function init() {
     initTooltips();
     setToastDuration(S.settings.toastMs);
     nav.go('start');
+    requestAnimationFrame(() => (window.__boot.ready = performance.timeOrigin + performance.now()));
   } finally {
     // erst nach dem nächsten Zeichnen zeigen, damit sofort die fertige Seite zu sehen ist
     requestAnimationFrame(() => requestAnimationFrame(showWindow));

@@ -369,6 +369,26 @@ async function bench(L) {
   L.push(`   alle ${have.length} gleichzeitig                       ${Math.round(now() - s)} ms gesamt, einzeln ${st(par.filter((r) => r.ok).map((r) => r.total))}`);
 }
 
+async function startLines() {
+  const b = window.__boot || {};
+  let r = [];
+  try {
+    r = (await invoke('diag_start')) || [];
+  } catch {
+    return ['Start: (Rust-Teil kennt die Messung noch nicht)'];
+  }
+  const t0 = r[0];
+  if (!t0) return [];
+  const paint = performance.getEntriesByType('paint').find((e) => e.name === 'first-contentful-paint');
+  const fcp = paint ? performance.timeOrigin + paint.startTime : null;
+  const at = (t) => (t ? `${Math.round(t - t0)} ms` : '–');
+  return [
+    'Start (Zeit seit Programmstart):',
+    `  Fenster angelegt ${at(r[1])} · WebView beginnt zu laden ${at(r[2])} · erstes Skript ${at(b.boot)}`,
+    `  Ladebildschirm sichtbar ${at(fcp)} · Seite geladen ${at(r[3])} · alle Skripte ${at(b.main)} · Startbildschirm fertig ${at(b.ready)}`,
+  ];
+}
+
 function envLines() {
   const p = provider?.info?.() || {};
   return [
@@ -445,7 +465,7 @@ export async function showReport() {
   } catch {
     /* alter Rust-Teil */
   }
-  const L = ['=== ShotSort Zeitmessung ===', ...envLines(), '', '--- Beim Benutzen mitgemessen ---', ...passive(), '', '--- Gezielte Messungen ---'];
+  const L = ['=== ShotSort Zeitmessung ===', ...envLines(), ...(await startLines()), '', '--- Beim Benutzen mitgemessen ---', ...passive(), '', '--- Gezielte Messungen ---'];
   ta.value = L.join('\n') + '\n…';
   try {
     await bench(L);

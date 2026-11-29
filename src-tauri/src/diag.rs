@@ -30,6 +30,34 @@ pub fn all() -> HashMap<String, Vec<f32>> {
         .unwrap_or_default()
 }
 
+// ---------------------------------------------------------------------------
+// Start der App: wann was geschah (Millisekunden seit 1970, wie Date.now() in der Oberfläche)
+// ---------------------------------------------------------------------------
+
+/// Programmstart, Fenster angelegt, WebView beginnt bzw. beendet das Laden der Seite
+static START: Mutex<[Option<u64>; 4]> = Mutex::new([None; 4]);
+pub const PROGRAM: usize = 0;
+pub const WINDOW: usize = 1;
+pub const PAGE_STARTED: usize = 2;
+pub const PAGE_FINISHED: usize = 3;
+
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Zeitpunkt merken – nur beim ersten Mal (z. B. erstes Laden der Seite)
+pub fn mark(what: usize) {
+    if let Ok(mut s) = START.lock() {
+        s[what].get_or_insert(now_ms());
+    }
+}
+
+pub fn start_marks() -> [Option<u64>; 4] {
+    START.lock().map(|s| *s).unwrap_or([None; 4])
+}
+
 pub fn clear() {
     if let Ok(mut g) = TIMES.lock() {
         *g = None;

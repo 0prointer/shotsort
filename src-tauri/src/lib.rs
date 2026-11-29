@@ -177,6 +177,30 @@ fn fill_thumbs(cache: &Path, items: &mut [scan::Item]) {
     }
 }
 
+/// Farbschema aus den Einstellungen: "dark", "light" oder "system" (dann wie Windows)
+fn dark_theme(app: &AppHandle, w: &tauri::WebviewWindow) -> bool {
+    let theme = app
+        .path()
+        .app_data_dir()
+        .ok()
+        .and_then(|d| files::store_path(&d, "einstellungen").ok())
+        .and_then(|p| std::fs::read_to_string(p).ok())
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("theme").and_then(|t| t.as_str()).map(str::to_owned))
+        .unwrap_or_else(|| "dark".into());
+    match theme.as_str() {
+        "light" => false,
+        "system" => !matches!(w.theme(), Ok(tauri::Theme::Light)),
+        _ => true,
+    }
+}
+
+/// Zeitmessung: Zeitpunkte beim Start (Programm, Fenster, Seite lädt, Seite geladen)
+#[tauri::command]
+fn diag_start() -> [Option<u64>; 4] {
+    diag::start_marks()
+}
+
 /// Zeitmessung (Strg+Umschalt+D): gemessene Dauern der Arbeitsschritte im Rust-Teil
 #[tauri::command]
 fn diag_rust() -> std::collections::HashMap<String, Vec<f32>> {
@@ -585,6 +609,7 @@ fn migrate_old_data(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    diag::mark(diag::PROGRAM);
     let app = tauri::Builder::default()
         // Nur eine ShotSort-Instanz: Ein zweiter Start holt das vorhandene Fenster nach vorne,
         // statt dass zwei Fenster gleichzeitig in dieselben Ordner kopieren.
@@ -602,7 +627,24 @@ pub fn run() {
         .manage(PendingUpdate::default())
         .manage(DeleteRoots::default())
         .manage(ScanRun::default())
+        // Zeitmessung: wann die WebView die Seite zu laden beginnt bzw. fertig hat
+        .on_page_load(|_webview, payload| {
+            use tauri::webview::PageLoadEvent;
+            if matches!(payload.event(), PageLoadEvent::Started) {
+                diag::mark(diag::PAGE_STARTED);
+            } else if matches!(payload.event(), PageLoadEvent::Finished) {
+                diag::mark(diag::PAGE_FINISHED);
+            }
+        })
         .setup(|app| {
+            diag::mark(diag::WINDOW);
+            // Fensterfarbe passend zum Farbschema, bis die Seite steht (sonst bei hellem Schema
+            // erst dunkelgrau, dann hell)
+            if let Some(w) = app.get_webview_window("main") {
+                if !dark_theme(app.handle(), &w) {
+                    let _ = w.set_background_color(Some(tauri::window::Color(243, 243, 243, 255)));
+                }
+            }
             let cache = cache_dir(app.handle())?;
             let _ = app.asset_protocol_scope().allow_directory(&cache, true);
             migrate_old_data(app.handle());
@@ -629,6 +671,7 @@ pub fn run() {
             diag_thumbs,
             diag_rust,
             diag_rust_clear,
+            diag_start,
             scan_new,
             create_dirs,
             cache_info,
