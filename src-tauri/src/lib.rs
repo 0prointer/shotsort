@@ -290,6 +290,28 @@ async fn thumbs_cached(
     .await
 }
 
+/// Zeitmessung (Strg+Umschalt+D): ein Aufruf ohne Arbeit – zeigt, was der Aufruf allein kostet
+#[tauri::command]
+async fn diag_ping() -> Result<(), String> {
+    Ok(())
+}
+
+/// Zeitmessung (Strg+Umschalt+D): Datei-Schritte der Vorschaubilder einzeln gemessen
+#[tauri::command]
+async fn diag_thumbs(
+    app: AppHandle,
+    items: Vec<ImageRef>,
+) -> Result<Vec<preview::DiagThumb>, String> {
+    let cache = cache_dir(&app)?;
+    blocking(move || {
+        Ok(items
+            .iter()
+            .map(|it| preview::diag_thumb(&cache, opt_path(&it.raw), opt_path(&it.main)))
+            .collect())
+    })
+    .await
+}
+
 #[tauri::command]
 async fn clip_mask(
     app: AppHandle,
@@ -547,6 +569,8 @@ pub fn run() {
             quick_count,
             folder_stamp,
             thumbs_cached,
+            diag_ping,
+            diag_thumbs,
             scan_new,
             create_dirs,
             cache_info,

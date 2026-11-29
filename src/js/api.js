@@ -2,7 +2,20 @@
 
 const T = window.__TAURI__;
 
-export const invoke = (cmd, args) => T.core.invoke(cmd, args);
+/** Dauer der Aufrufe je Befehl – für die Zeitmessung (diag.js, Strg+Umschalt+D) */
+export const cmdStats = new Map();
+
+export const invoke = (cmd, args) => {
+  let s = cmdStats.get(cmd);
+  if (!s) cmdStats.set(cmd, (s = { ms: [], busy: 0, maxBusy: 0 }));
+  s.busy++;
+  s.maxBusy = Math.max(s.maxBusy, s.busy);
+  const t = performance.now();
+  return T.core.invoke(cmd, args).finally(() => {
+    s.busy--;
+    if (s.ms.length < 5000) s.ms.push(performance.now() - t);
+  });
+};
 
 /** Lokalen Dateipfad in eine Adresse umwandeln, die <img> anzeigen kann. */
 export const fileSrc = (path) => T.core.convertFileSrc(path);

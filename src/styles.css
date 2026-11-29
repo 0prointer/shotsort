@@ -287,6 +287,11 @@ input[type="range"] { accent-color: var(--accent); }
   display: flex; flex-direction: column; gap: 12px; box-shadow: var(--shadow);
 }
 .modal.wide { width: 680px; }
+.modal.diag { width: 820px; }
+.modal.diag textarea {
+  height: 52vh; resize: none; padding: 10px 12px; border-radius: var(--r-sm); border: 1px solid var(--border2);
+  background: var(--bg); color: var(--text); font: 12px/1.45 ui-monospace, Consolas, monospace; white-space: pre; overflow: auto;
+}
 .modal h2 { font-size: 18px; font-weight: 600; }
 .modal p { color: var(--text2); line-height: 1.5; }
 .modal .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }

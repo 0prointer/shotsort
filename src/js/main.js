@@ -5,6 +5,7 @@ import { startAutoUpdate } from './update.js';
 import { S, nav } from './state.js';
 import { loadSettings } from './store.js';
 import { isMod } from './keys.js';
+import * as diag from './diag.js';
 import { modalOpen, setToastDuration, toast, initTooltips } from './ui.js';
 import { applyTheme } from './theme.js';
 import { toggleFullscreen, setImageView } from './fullscreen.js';
@@ -34,6 +35,12 @@ nav.go = (name, params) => {
 };
 
 document.addEventListener('keydown', (e) => {
+  // Zeitmessung der Vorschaubilder (zur Fehlersuche)
+  if (isMod(e) && e.shiftKey && e.key.toLowerCase() === 'd') {
+    e.preventDefault();
+    if (!modalOpen()) diag.showReport();
+    return;
+  }
   if (modalOpen()) return;
   const tag = e.target?.tagName;
   if ((tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') && e.key !== 'Escape') return;

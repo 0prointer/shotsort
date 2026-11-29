@@ -286,6 +286,51 @@ pub fn thumb_cached(cache: &Path, raw: Option<&Path>, main: Option<&Path>) -> Op
         .map(|p| p.to_string_lossy().to_string())
 }
 
+/// Nur für die Zeitmessung (Strg+Umschalt+D): Dauer der einzelnen Datei-Schritte eines Vorschaubilds
+#[derive(serde::Serialize)]
+pub struct DiagThumb {
+    stat_us: u64,
+    key_us: u64,
+    exists_us: u64,
+    read_us: u64,
+    bytes: u64,
+    path: Option<String>,
+}
+
+pub fn diag_thumb(cache: &Path, raw: Option<&Path>, main: Option<&Path>) -> DiagThumb {
+    use std::time::Instant;
+    let us = |t: Instant| t.elapsed().as_micros() as u64;
+    // Dateiinfos des Originals – der erste Zugriff, so wie ihn die App beim Nachsehen braucht
+    let t = Instant::now();
+    if let Some(src) = raw.or(main) {
+        let _ = fs::metadata(src);
+    }
+    let stat_us = us(t);
+    // Namen im Vorschau-Speicher berechnen (liest die Dateiinfos ein zweites Mal)
+    let t = Instant::now();
+    let out = thumb_path(cache, raw, main).ok();
+    let key_us = us(t);
+    let t = Instant::now();
+    let exists = out.as_ref().map_or(false, |p| p.exists());
+    let exists_us = us(t);
+    let t = Instant::now();
+    let bytes = match (&out, exists) {
+        (Some(p), true) => fs::read(p).map_or(0, |b| b.len() as u64),
+        _ => 0,
+    };
+    let read_us = us(t);
+    DiagThumb {
+        stat_us,
+        key_us,
+        exists_us,
+        read_us,
+        bytes,
+        path: out
+            .filter(|_| exists)
+            .map(|p| p.to_string_lossy().to_string()),
+    }
+}
+
 /// Vorschaubild aus einem schon geladenen Bild speichern (360 Pixel, aufrecht).
 fn save_thumb(
     img: &DynamicImage,

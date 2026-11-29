@@ -7,6 +7,7 @@ import { CompareGrid } from '../compareGrid.js';
 import { setFullscreen, toggleFullscreen } from '../fullscreen.js';
 import { editTargetDialog } from '../targetDialog.js';
 import * as A from '../actions.js';
+import * as diag from '../diag.js';
 import { setTipHost, showIntro, introProgress, introVisible, closeIntro, tip } from '../tips.js';
 import { startSharpness, stopSharpness, recompute as recomputeSharp, progress as bgProgress, onProgress as onBgProgress } from '../sharp.js';
 import { startLive, stopLive, insertItems, liveOn } from '../live.js';
@@ -830,8 +831,55 @@ export function mount(root) {
   }
   // Miniaturen laden nach und nach – danach die Linie neu ausrichten
   for (const id of ['#thumbs', '#gcells']) {
-    $(id)?.addEventListener('load', (e) => e.target.tagName === 'IMG' && placeLine(e.target.closest('.thumb, .gcell')), true);
+    $(id)?.addEventListener(
+      'load',
+      (e) => {
+        if (e.target.tagName !== 'IMG') return;
+        const box = e.target.closest('.thumb, .gcell');
+        placeLine(box);
+        const it = box && S.items[Number(box.dataset.i)];
+        if (it) diag.loaded(it.id, e.target.src);
+      },
+      true
+    );
   }
+
+  // Zeitmessung (Strg+Umschalt+D): was gerade sichtbar ist und wie es um die Warteschlange steht
+  let appVersion = '';
+  window.__TAURI__?.app?.getVersion?.().then((v) => (appVersion = v)).catch(() => {});
+  const visibleThumbs = () => {
+    const el = $('#thumbs');
+    if (!el || !el.offsetParent) return [];
+    const r = el.getBoundingClientRect();
+    return $$('.thumb', el).filter((b) => {
+      const q = b.getBoundingClientRect();
+      return q.right > r.left && q.left < r.right;
+    });
+  };
+  diag.setProvider({
+    missingVisible: () => {
+      const v = visibleThumbs();
+      return v.length ? v.filter((b) => !(b.querySelector('img')?.complete && b.querySelector('img').naturalWidth)).length : -1;
+    },
+    sample: () => {
+      const seen = new Set();
+      const out = [];
+      const add = (it) => it && !seen.has(it.id) && !A.isDeleted(it.id) && (seen.add(it.id), out.push(it));
+      for (const b of visibleThumbs()) add(S.items[Number(b.dataset.i)]);
+      for (let k = 0; out.length < 24 && k < S.items.length; k++) add(S.items[(sess.index + k) % S.items.length]);
+      return out.slice(0, 24);
+    },
+    info: () => ({
+      version: appVersion,
+      items: S.items.length,
+      source: S.items[0]?.raw || S.items[0]?.main,
+      cache: S.thumbs.values().next().value,
+      parallel: THUMB_PARALLEL,
+      queue: thumbQueue.length,
+      busy: thumbBusy,
+      background: bgProgress.running ? `läuft, ${bgProgress.done} von ${bgProgress.total}${bgProgress.rating ? ', mit Schärfe-Bewertung' : ''}` : 'ruht',
+    }),
+  });
 
   // Dateiart („CR3+JPG“) nur zeigen, wo sie vom Üblichen des Shootings abweicht – sonst steht sie überall gleich da
   let commonKind = null;
@@ -1166,11 +1214,13 @@ export function mount(root) {
     const at = thumbQueue.indexOf(it);
     if (at >= 0) thumbQueue.splice(at, 1);
     thumbQueue.push(it); // ans Ende = als Nächstes dran
+    diag.queued(it.id);
   }
 
   function dropThumb(it) {
     const at = thumbQueue.indexOf(it);
     if (at >= 0) thumbQueue.splice(at, 1);
+    diag.dropped(it.id);
   }
 
   // Die Schärfe-Bewertung im Hintergrund wartet, solange Vorschaubilder fehlen (sharp.js)
@@ -1181,7 +1231,10 @@ export function mount(root) {
     const n = S.items.indexOf(it);
     for (const b of $$(`.thumb[data-i="${n}"], .gcell[data-i="${n}"]`)) {
       const box = b.querySelector('.th-pic') || b;
-      if (!box.querySelector('img')) box.insertAdjacentHTML('afterbegin', `<img src="${fileSrc(p)}" alt="">`);
+      if (!box.querySelector('img')) {
+        box.insertAdjacentHTML('afterbegin', `<img src="${fileSrc(p)}" alt="">`);
+        diag.shown(it.id);
+      }
     }
   }
 
@@ -1195,11 +1248,16 @@ export function mount(root) {
     if (!ask.length) return;
     probing = true;
     for (const it of ask) probed.add(it.id);
+    const t0 = performance.now();
     api
       .thumbsCached(ask)
       .then((paths) => {
+        const ms = performance.now() - t0;
+        diag.batch(ask.length, paths?.filter((x) => typeof x === 'string').length || 0, ms);
         ask.forEach((it, k) => {
-          if (!paths[k] || S.thumbs.has(it.id)) return;
+          // nur echte Pfade – alles andere wird wie bisher einzeln angefragt
+          if (typeof paths?.[k] !== 'string' || !paths[k] || S.thumbs.has(it.id)) return;
+          diag.path(it.id, 'batch', ms);
           dropThumb(it);
           showThumb(it, paths[k]);
         });
@@ -1209,6 +1267,31 @@ export function mount(root) {
         probing = false;
         pump();
       });
+  }
+
+  // Lässt sich ein Vorschaubild nicht anzeigen (Datei inzwischen weg oder unbrauchbar), einmal neu
+  // über die Warteschlange anfragen – das erzeugt es bei Bedarf wieder
+  const thumbRetried = new Set();
+  for (const id of ['#thumbs', '#gcells']) {
+    $(id)?.addEventListener(
+      'error',
+      (e) => {
+        const img = e.target;
+        if (img.tagName !== 'IMG') return;
+        const box = img.closest('[data-i]');
+        const it = box && S.items[Number(box.dataset.i)];
+        if (it) diag.failed(it.id);
+        if (!it || thumbRetried.has(it.id)) return;
+        thumbRetried.add(it.id);
+        if (thumbRetried.size === 1) console.warn('Vorschaubild ließ sich nicht anzeigen, wird neu angefragt:', img.src);
+        S.thumbs.delete(it.id);
+        img.remove();
+        probed.add(it.id); // nicht noch einmal im Speicher nachsehen, sondern direkt anfragen
+        queueThumb(it);
+        pump();
+      },
+      true
+    );
   }
 
   function pump() {
@@ -1221,9 +1304,13 @@ export function mount(root) {
       const [it] = thumbQueue.splice(at, 1);
       if (S.thumbs.has(it.id)) continue;
       thumbBusy++;
+      const t0 = performance.now();
       api
         .thumb(it)
-        .then((p) => showThumb(it, p))
+        .then((p) => {
+          diag.path(it.id, thumbRetried.has(it.id) ? 'retry' : 'single', performance.now() - t0);
+          showThumb(it, p);
+        })
         .catch(() => {})
         .finally(() => {
           thumbBusy--;
