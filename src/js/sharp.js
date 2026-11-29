@@ -66,6 +66,11 @@ export function startSharpness(onChange) {
   // Was schon im Vorschau-Speicher liegt (z. B. beim Fortsetzen einer Sitzung), muss nicht noch
   // einmal angefragt werden – einmal gesammelt nachsehen, dann zählt der Hinweis nur echte Arbeit
   (async () => {
+    // Erst die Filmleiste: Der Sammelaufruf liest die Dateiinfos aller Bilder und würde sonst die
+    // sichtbaren Vorschaubilder auf demselben Datenträger aufhalten
+    await new Promise((r) => setTimeout(r, 300));
+    while (t === token && S.thumbLoad?.() > 0) await new Promise((r) => setTimeout(r, 150));
+    if (t !== token) return;
     const ask = S.items.filter((it) => !A.isDeleted(it.id) && needThumb(it));
     if (ask.length) {
       try {

@@ -272,10 +272,14 @@ struct ImageRef {
     main: Option<String>,
 }
 
-/// Welche Vorschaubilder liegen schon im Vorschau-Speicher? Für viele Bilder auf einmal,
-/// damit die Hintergrundarbeit beim Fortsetzen nur noch das Fehlende anfragt. Erstellt nichts.
+/// Welche Vorschaubilder liegen schon im Vorschau-Speicher? Für viele Bilder auf einmal: Pfad,
+/// wenn vorhanden, sonst nichts. So zeigt die Filmleiste fertige Vorschaubilder sofort, und die
+/// Hintergrundarbeit beim Fortsetzen fragt nur noch das Fehlende an. Erstellt nichts.
 #[tauri::command]
-async fn thumbs_cached(app: AppHandle, items: Vec<ImageRef>) -> Result<Vec<bool>, String> {
+async fn thumbs_cached(
+    app: AppHandle,
+    items: Vec<ImageRef>,
+) -> Result<Vec<Option<String>>, String> {
     let cache = cache_dir(&app)?;
     blocking(move || {
         Ok(items

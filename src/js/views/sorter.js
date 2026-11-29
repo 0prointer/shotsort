@@ -1176,21 +1176,54 @@ export function mount(root) {
   // Die Schärfe-Bewertung im Hintergrund wartet, solange Vorschaubilder fehlen (sharp.js)
   S.thumbLoad = () => thumbQueue.length + thumbBusy;
 
+  function showThumb(it, p) {
+    S.thumbs.set(it.id, p);
+    const n = S.items.indexOf(it);
+    for (const b of $$(`.thumb[data-i="${n}"], .gcell[data-i="${n}"]`)) {
+      const box = b.querySelector('.th-pic') || b;
+      if (!box.querySelector('img')) box.insertAdjacentHTML('afterbegin', `<img src="${fileSrc(p)}" alt="">`);
+    }
+  }
+
+  // Schon fertige Vorschaubilder: alle neu sichtbaren auf einmal im Vorschau-Speicher nachsehen
+  // und sofort zeigen. Nur die fehlenden gehen danach einzeln durch die Warteschlange.
+  const probed = new Set();
+  let probing = false;
+  function probe() {
+    if (probing) return;
+    const ask = thumbQueue.filter((it) => !probed.has(it.id));
+    if (!ask.length) return;
+    probing = true;
+    for (const it of ask) probed.add(it.id);
+    api
+      .thumbsCached(ask)
+      .then((paths) => {
+        ask.forEach((it, k) => {
+          if (!paths[k] || S.thumbs.has(it.id)) return;
+          dropThumb(it);
+          showThumb(it, paths[k]);
+        });
+      })
+      .catch(() => {})
+      .finally(() => {
+        probing = false;
+        pump();
+      });
+  }
+
   function pump() {
-    while (thumbBusy < THUMB_PARALLEL && thumbQueue.length) {
-      const it = thumbQueue.pop();
+    probe();
+    while (thumbBusy < THUMB_PARALLEL) {
+      // die jüngste Anfrage, die schon im Vorschau-Speicher nachgesehen wurde
+      let at = thumbQueue.length - 1;
+      while (at >= 0 && !probed.has(thumbQueue[at].id)) at--;
+      if (at < 0) break;
+      const [it] = thumbQueue.splice(at, 1);
       if (S.thumbs.has(it.id)) continue;
       thumbBusy++;
       api
         .thumb(it)
-        .then((p) => {
-          S.thumbs.set(it.id, p);
-          const n = S.items.indexOf(it);
-          for (const b of $$(`.thumb[data-i="${n}"], .gcell[data-i="${n}"]`)) {
-            const box = b.querySelector('.th-pic') || b;
-            if (!box.querySelector('img')) box.insertAdjacentHTML('afterbegin', `<img src="${fileSrc(p)}" alt="">`);
-          }
-        })
+        .then((p) => showThumb(it, p))
         .catch(() => {})
         .finally(() => {
           thumbBusy--;
