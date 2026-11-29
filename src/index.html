@@ -15,9 +15,12 @@
     html[data-theme="light"] .boot { color: #5e5e5e; }
     .boot img { width: 64px; height: 64px; }
     .boot i { display: block; width: 120px; height: 3px; border-radius: 3px; overflow: hidden; background: rgba(128, 128, 128, .25); position: relative; }
-    .boot i::after { content: ""; position: absolute; inset: 0; width: 40%; border-radius: inherit; background: #f59a2e; animation: boot 1.1s ease-in-out infinite; }
-    @keyframes boot { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
-    @media (prefers-reduced-motion: reduce) { .boot i::after { animation: none; width: 100%; opacity: .6; } }
+    /* „Komet“: beschleunigt, dehnt sich in der Mitte, Schweif blendet aus – genau wie das Startbild
+       unter Windows (splash.rs), damit der Übergang nicht springt. Nur transform: läuft auf der Grafikkarte. */
+    .boot i::after { content: ""; position: absolute; inset: 0; border-radius: inherit; transform-origin: 0 50%;
+      background: linear-gradient(90deg, rgba(245, 154, 46, .15), #f59a2e 85%); animation: boot 1.6s linear infinite; }
+    @keyframes boot { 0% { transform: translateX(-22.0%) scaleX(0.220); } 4% { transform: translateX(-25.4%) scaleX(0.258); } 8% { transform: translateX(-27.9%) scaleX(0.295); } 12% { transform: translateX(-29.4%) scaleX(0.330); } 16% { transform: translateX(-30.1%) scaleX(0.365); } 20% { transform: translateX(-29.6%) scaleX(0.396); } 24% { transform: translateX(-28.1%) scaleX(0.425); } 28% { transform: translateX(-25.5%) scaleX(0.451); } 32% { transform: translateX(-21.7%) scaleX(0.473); } 36% { transform: translateX(-16.7%) scaleX(0.491); } 40% { transform: translateX(-10.5%) scaleX(0.505); } 44% { transform: translateX(-3.1%) scaleX(0.515); } 48% { transform: translateX(5.7%) scaleX(0.519); } 52% { transform: translateX(15.5%) scaleX(0.519); } 56% { transform: translateX(25.1%) scaleX(0.515); } 60% { transform: translateX(34.5%) scaleX(0.505); } 64% { transform: translateX(43.5%) scaleX(0.491); } 68% { transform: translateX(52.1%) scaleX(0.473); } 72% { transform: translateX(60.3%) scaleX(0.451); } 76% { transform: translateX(68.1%) scaleX(0.425); } 80% { transform: translateX(75.4%) scaleX(0.396); } 84% { transform: translateX(82.1%) scaleX(0.365); } 88% { transform: translateX(88.4%) scaleX(0.330); } 92% { transform: translateX(93.9%) scaleX(0.295); } 96% { transform: translateX(98.8%) scaleX(0.258); } 100% { transform: translateX(103.0%) scaleX(0.220); } }
+    @media (prefers-reduced-motion: reduce) { .boot i::after { animation: none; transform: none; opacity: .6; } }
   </style>
   <link rel="stylesheet" href="styles.css">
 </head>

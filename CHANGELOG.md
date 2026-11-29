@@ -26,7 +26,7 @@ anlegen – genau die Nummer aus `src-tauri/Cargo.toml`, ohne „v“.
 - **Vorschaubilder werden im Hintergrund vorbereitet:** Nach dem Öffnen eines Shootings erstellt ShotSort nach und nach die Vorschaubilder aller Bilder, ab dem aktuellen Bild. Danach ist das Scrollen überall sofort flüssig. Die Schärfe-Bewertung legt sie gleich mit an, ohne doppelte Arbeit.
 - **Hintergrundarbeit wird angezeigt:** Unten in der Leiste steht „Bilder werden vorbereitet · 340 von 1.200“, solange Vorschaubilder und Schärfe-Bewertung laufen (erst ab 2 Sekunden Dauer). Der Filter „Möglicherweise unscharf“ zeigt „Bewertung läuft“, bis alle Bilder bewertet sind. Beim Fortsetzen einer Sitzung zählt er nur, was wirklich noch fehlt – Schärfe-Werte werden laufend gesichert, vorhandene Vorschaubilder übersprungen.
 - **Kleinerer Vorschau-Speicher bei RAW-Dateien:** Die große eingebettete Vorschau (2–8 MB je Bild) wird nur noch gespeichert, wenn ein Bild wirklich groß angezeigt wird – nicht mehr für jedes Bild, das im Hintergrund bewertet wird.
-- **Schnellerer Start:** Das Fenster erscheint sofort mit einem schlichten Ladebildschirm im gewählten Farbschema, statt einige Sekunden gar nichts zu zeigen.
+- **Startbild beim Programmstart:** Unter Windows erscheint sofort nach dem Doppelklick ein Startbild mit Logo und laufendem Ladebalken – statt mehrere Sekunden lang ein leeres Fenster, während Windows den Browser-Baustein (WebView2) startet. Danach geht es nahtlos in den Ladebildschirm und den Startbildschirm über, im gewählten Farbschema.
 
 ## 1.3.0
 

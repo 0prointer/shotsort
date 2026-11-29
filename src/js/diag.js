@@ -58,11 +58,19 @@ const longTasks = { n: 0, ms: 0, max: 0 };
 // Lange Bildaufbauten (Long Animation Frames): wofür die Oberfläche die Zeit braucht
 let frames = [];
 
+// Ladezeiten der Vorschaubilder: höchstens 1000 merken, dann von vorn (sonst wächst der Speicher
+// in langen Sitzungen, und das Nachschlagen je Bild wird langsamer)
 try {
-  performance.setResourceTimingBufferSize(20000);
+  performance.setResourceTimingBufferSize(1000);
+  performance.addEventListener('resourcetimingbufferfull', () => performance.clearResourceTimings());
 } catch {
   /* egal */
 }
+let appVersion = '';
+window.__TAURI__?.app
+  ?.getVersion?.()
+  .then((v) => (appVersion = v))
+  .catch(() => {});
 try {
   new PerformanceObserver((list) => {
     for (const e of list.getEntries()) {
@@ -392,7 +400,7 @@ async function startLines() {
 function envLines() {
   const p = provider?.info?.() || {};
   return [
-    `ShotSort ${p.version || '?'} · ${navigator.userAgent.match(/(Edg|Chrome|WebKit)\/[\d.]+/g)?.join(' ') || navigator.userAgent}`,
+    `ShotSort ${appVersion || p.version || '?'} · ${navigator.userAgent.match(/(Edg|Chrome|WebKit)\/[\d.]+/g)?.join(' ') || navigator.userAgent}`,
     `Prozessorkerne ${navigator.hardwareConcurrency}, Bildschirm-Skalierung ${devicePixelRatio}`,
     `Bilder im Shooting: ${p.items ?? '–'}, Quelle auf ${drive(p.source)}, Vorschau-Speicher auf ${drive(p.cache)}`,
     `Vorschaubilder parallel: ${p.parallel ?? '–'}, Warteschlange jetzt: ${p.queue ?? '–'}, in Arbeit: ${p.busy ?? '–'}`,

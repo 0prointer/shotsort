@@ -8,6 +8,7 @@ mod files;
 mod meta;
 mod preview;
 mod scan;
+mod splash;
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -193,6 +194,23 @@ fn dark_theme(app: &AppHandle, w: &tauri::WebviewWindow) -> bool {
         "system" => !matches!(w.theme(), Ok(tauri::Theme::Light)),
         _ => true,
     }
+}
+
+/// Hauptfenster zeigen und das Startbild ausblenden
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        if !w.is_visible().unwrap_or(false) {
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    }
+    splash::close();
+}
+
+/// Die Oberfläche meldet: Startbildschirm ist gezeichnet – Fenster zeigen, Startbild weg
+#[tauri::command]
+fn app_ready(app: AppHandle) {
+    show_main(&app);
 }
 
 /// Zeitmessung: Zeitpunkte beim Start (Programm, Fenster, Seite lädt, Seite geladen)
@@ -610,6 +628,8 @@ fn migrate_old_data(app: &AppHandle) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     diag::mark(diag::PROGRAM);
+    // Startbild sofort zeigen (Windows) – bis WebView2 bereit ist, vergehen oft mehrere Sekunden
+    splash::show();
     let app = tauri::Builder::default()
         // Nur eine ShotSort-Instanz: Ein zweiter Start holt das vorhandene Fenster nach vorne,
         // statt dass zwei Fenster gleichzeitig in dieselben Ordner kopieren.
@@ -648,16 +668,12 @@ pub fn run() {
             let cache = cache_dir(app.handle())?;
             let _ = app.asset_protocol_scope().allow_directory(&cache, true);
             migrate_old_data(app.handle());
-            // Sicherheitsnetz: Das Fenster startet sichtbar mit Ladebildschirm (tauri.conf.json).
-            // Sollte es doch unsichtbar sein, erscheint es spätestens nach 4 Sekunden.
+            // Das Hauptfenster startet unsichtbar (tauri.conf.json) und erscheint, sobald der
+            // Startbildschirm fertig ist (app_ready). Sicherheitsnetz: spätestens nach 15 Sekunden.
             let handle = app.handle().clone();
             std::thread::spawn(move || {
-                std::thread::sleep(std::time::Duration::from_secs(4));
-                if let Some(w) = handle.get_webview_window("main") {
-                    if !w.is_visible().unwrap_or(true) {
-                        let _ = w.show();
-                    }
-                }
+                std::thread::sleep(std::time::Duration::from_secs(15));
+                show_main(&handle);
             });
             Ok(())
         })
@@ -672,6 +688,7 @@ pub fn run() {
             diag_rust,
             diag_rust_clear,
             diag_start,
+            app_ready,
             scan_new,
             create_dirs,
             cache_info,

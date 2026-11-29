@@ -1,4 +1,4 @@
-import { appWindow } from './api.js';
+import { appWindow, invoke } from './api.js';
 import { startAutoUpdate } from './update.js';
 // Einstiegspunkt der Oberfläche: Ansichten wechseln, Tastatur, Farbschema.
 
@@ -78,14 +78,16 @@ window.addEventListener('unhandledrejection', (e) => {
   toast('Fehler: ' + (e.reason?.message || e.reason), '#FF99A4');
 });
 
-// Das Fenster erscheint sofort mit einem schlichten Ladebildschirm (steht in index.html).
-// show() ist nur noch ein Sicherheitsnetz, falls es doch unsichtbar gestartet wurde.
+// Das Fenster startet unsichtbar; unter Windows zeigt bis dahin ein Startbild Logo und Ladebalken.
+// Sobald der Startbildschirm gezeichnet ist: Fenster zeigen, Startbild ausblenden.
 function showWindow() {
-  try {
-    appWindow().show();
-  } catch {
-    /* im Browser-Test gibt es kein Fenster */
-  }
+  invoke('app_ready').catch(() => {
+    try {
+      appWindow().show(); // älterer Rust-Teil
+    } catch {
+      /* im Browser-Test gibt es kein Fenster */
+    }
+  });
 }
 
 async function init() {
