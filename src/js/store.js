@@ -1,6 +1,7 @@
 // Einstellungen und Sitzungen dauerhaft speichern (als JSON im App-Datenordner).
 
 import { api } from './api.js';
+import * as diag from './diag.js';
 import { defaultKeys } from './keys.js';
 
 export const COLORS = ['#6CCB5F', '#4CC2FF', '#C49BFF', '#FFB454', '#FF8FB1', '#5ED6C7', '#E8D36A', '#A0A8FF', '#FF9E7A'];
@@ -42,7 +43,9 @@ export async function loadJSON(name, fallback) {
 
 export async function saveJSON(name, value) {
   try {
-    await api.storeSet(name, JSON.stringify(value));
+    const text = diag.time('Speichern: in Text umwandeln', () => JSON.stringify(value));
+    diag.size('Gespeicherte Datei ' + (name.startsWith('sitzung-') ? 'sitzung-…' : name), text.length);
+    await api.storeSet(name, text);
   } catch (e) {
     console.warn('Speichern fehlgeschlagen', name, e);
   }

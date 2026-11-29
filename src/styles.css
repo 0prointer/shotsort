@@ -526,6 +526,10 @@ body.cropping .sorter .toasts { bottom: 76px; }
 .thumb:hover::after { background: var(--hover); }
 .thumb.sel::after { background: var(--sel); }
 .thumb.cur::after, .thumb.cur:hover::after { background: var(--cur); }
+/* Kacheln außerhalb des Sichtbereichs überspringt der Browser beim Layout und Zeichnen – sonst
+   vermisst er bei jedem neuen Vorschaubild alle (z. B. 1000) Kacheln samt ihrer Größen-Container neu */
+.thumb { content-visibility: auto; contain-intrinsic-size: auto 142px auto 110px; }
+body.diag-plain .thumb { content-visibility: visible; contain-intrinsic-size: none; }
 .thumb .th-img { position: relative; z-index: 1; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; container-type: size; }
 /* Rahmen genau um das Bild – darauf sitzen Kopier-Punkte und Dateiart oben rechts */
 .th-pic { position: relative; display: block; line-height: 0; }
@@ -610,6 +614,9 @@ body.upd-avail #gear::after, body.upd-avail #t-set::after {
 }
 .gcell:hover { background: color-mix(in srgb, var(--text) 8%, transparent); }
 .gcell { container-type: size; }
+/* wie in der Filmleiste: Zellen außerhalb des Sichtbereichs überspringt der Browser */
+.gcell { content-visibility: auto; contain-intrinsic-size: auto 200px auto 200px; }
+body.diag-plain .gcell { content-visibility: visible; contain-intrinsic-size: none; }
 .gcell img { max-width: 100cqw; max-height: 100cqh; object-fit: contain; border-radius: var(--r-sm); display: block; }
 .gcell .th-mark { top: 5px; right: 5px; padding: 3px 5px; font-size: 11px; }
 .gcell.sel { outline: 2px dashed var(--accent); outline-offset: -2px; }

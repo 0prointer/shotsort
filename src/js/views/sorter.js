@@ -200,6 +200,7 @@ export function mount(root) {
   let thumbQueue = [];
   let stripKey = '';
   let lastScrolled = -1;
+  let stripScrollPending = false;
   let stripGaps = 0; // Lücken um Serien in der Filmleiste
   let progPct = 0; // zuletzt gezeigter Fortschritt (angesehene Bilder in %)
   const thumbObserver = new IntersectionObserver(
@@ -208,8 +209,8 @@ export function mount(root) {
         const it = S.items[Number(en.target.dataset.i)];
         if (!it) continue;
         // aus dem Blick gescrollt: Vorschau wird (noch) nicht gebraucht
-        if (!en.isIntersecting) dropThumb(it);
-        else if (!S.thumbs.has(it.id)) queueThumb(it);
+        if (!en.isIntersecting) leaveThumb(it);
+        else enterThumb(it);
       }
       pump();
     },
@@ -306,7 +307,54 @@ export function mount(root) {
     return true;
   }
 
+  // Gedrückt gehaltene Pfeiltaste: nur blättern. Das Vorschaubild dient als Platzhalter; großes Bild,
+  // Bildinfos und Vorladen erst, wenn man anhält (kurze Pause oder Taste losgelassen). Sonst stauen
+  // sich Abfragen für alle übersprungenen Bilder, und das Bild, bei dem man stehen bleibt, wartet dahinter.
+  let flying = false;
+  let settleTimer = 0;
+  let placeholderFor = null; // Bild, für das gerade das Vorschaubild als Platzhalter steht
+  function settle() {
+    clearTimeout(settleTimer);
+    if (!flying) return;
+    flying = false;
+    showCurrent();
+  }
+
   async function showCurrent() {
+    if (flying) return diag.time('Bildwechsel beim schnellen Blättern', showFlying);
+    clearTimeout(settleTimer);
+    return showCurrentNow();
+  }
+
+  function showFlying() {
+    if (!ensureVisible()) {
+      flying = false;
+      return go('finish');
+    }
+    const it = cur();
+    sess.currentId = it.id;
+    sess.seen[it.id] = 1;
+    A.save();
+    renderAll();
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(settle, 150);
+    if (S.grid || comparing()) return;
+    preloadToken++; // laufendes Vorladen anhalten
+    const pv = S.previews.get(it.id);
+    const th = S.thumbs.get(it.id) || it.thumb;
+    if (pv) {
+      placeholderFor = null;
+      viewer.show({ src: pv.src, baseRot: pv.rotate, edits: A.editsOf(it.id), quiet: true });
+    } else if (th) {
+      // Vorschaubilder sind schon aufrecht gedreht
+      placeholderFor = it.id;
+      viewer.show({ src: th, baseRot: 0, edits: A.editsOf(it.id), quiet: true });
+    }
+    hideMask();
+    hideFocus();
+  }
+
+  async function showCurrentNow() {
     if (!ensureVisible()) return go('finish');
     cleanCompare();
     const it = cur();
@@ -332,7 +380,8 @@ export function mount(root) {
     let pv = S.previews.get(it.id);
     try {
       if (!pv) {
-        viewer.expectSoon(); // altes Bild nicht stehen lassen, falls die RAW-Vorschau dauert
+        // altes Bild nicht stehen lassen, falls die RAW-Vorschau dauert – außer der Platzhalter zeigt schon dieses Bild
+        if (placeholderFor !== it.id) viewer.expectSoon();
         pv = await api.preview(it);
         S.previews.set(it.id, pv);
       }
@@ -341,7 +390,9 @@ export function mount(root) {
       return;
     }
     if (cur() !== it) return;
-    await viewer.show({ src: pv.src, baseRot: pv.rotate, edits: A.editsOf(it.id), view: keep });
+    const quiet = placeholderFor === it.id;
+    placeholderFor = null;
+    await viewer.show({ src: pv.src, baseRot: pv.rotate, edits: A.editsOf(it.id), view: keep, quiet });
     if (cur() !== it) return;
     if (S.clip) loadMask(it);
     else hideMask();
@@ -429,17 +480,20 @@ export function mount(root) {
   }
 
   function renderAll() {
-    renderTop();
-    renderTools();
-    renderFileInfo();
-    renderBadges();
-    renderBanners();
-    renderFilters();
-    if (S.grid) renderGrid();
-    else renderThumbs();
-    renderInfo();
-    if (comparing()) cmp.render();
-    else viewer.layout();
+    diag.time('Bildwechsel: alles zeichnen', () => {
+      diag.time('· Kopf, Werkzeuge, Dateiinfo', () => {
+        renderTop();
+        renderTools();
+        renderFileInfo();
+        renderBadges();
+        renderBanners();
+      });
+      renderFilters();
+      if (S.grid) renderGrid();
+      else renderThumbs();
+      diag.time('· Infobereich', renderInfo);
+      diag.time('· Bild einpassen', () => (comparing() ? cmp.render() : viewer.layoutSoon()));
+    });
   }
 
   function renderTop() {
@@ -572,7 +626,7 @@ export function mount(root) {
     n.textContent = ext ? `${it.name}.${ext}` : it.name;
     n.title = files.map((f) => f.split(/[\\/]/).pop()).join(' + ');
     const info = S.infos.get(it.id);
-    if (!info && !infoPending.has(it.id)) {
+    if (!info && !infoPending.has(it.id) && !flying) {
       infoPending.add(it.id);
       api.info(it).then((x) => {
         S.infos.set(it.id, x);
@@ -716,6 +770,9 @@ export function mount(root) {
 
   // Filter: Auswahl unten rechts in der Leiste (zeigt den aktiven Filter), Ansicht Einzelbild | Raster unten links
   function renderFilters() {
+    diag.time('Filter zeichnen', renderFiltersNow);
+  }
+  function renderFiltersNow() {
     const alive = S.items.filter((x) => !A.isDeleted(x.id));
     const none = alive.filter((x) => A.copiedPaths(x.id).length === 0).length;
     const unseen = alive.filter((x) => !sess.seen[x.id]).length;
@@ -806,8 +863,21 @@ export function mount(root) {
    * Schärfe-Markierung: eine farbige Linie direkt unter dem Bild – grün = schärfstes der Serie,
    * orange gepunktet = möglicherweise unscharf. Sie liegt nie auf dem Foto selbst.
    */
+  // Markierungen nur anfassen, wenn sie sich geändert haben: Die Filmleiste hat oft über 1000 Kacheln,
+  // und jedes Neuschreiben (bzw. Ausmessen) zwingt den Browser, sie neu aufzubauen
+  function setDots(cell, id) {
+    const html = A.copiedPaths(id)
+      .map((p) => `<span style="background:${A.targetByPath(p)?.color || '#9A9A9A'}"></span>`)
+      .join('');
+    if (cell._dots === html) return;
+    cell._dots = html;
+    cell.querySelector('.dots').innerHTML = html;
+  }
+
   function sharpBadge(cell, id) {
     const kind = S.sharpBest?.has(id) ? 'best' : S.blurry?.has(id) ? 'blur' : '';
+    if (cell._sharp === kind) return;
+    cell._sharp = kind;
     let line = cell.querySelector('.sline');
     if (!kind) return line?.remove();
     if (!line) {
@@ -893,6 +963,9 @@ export function mount(root) {
   }
 
   function renderThumbs() {
+    diag.time('Filmleiste zeichnen', renderThumbsNow);
+  }
+  function renderThumbsNow() {
     const el = $('#thumbs');
     if (!el) return;
     const list = A.visibleIndices();
@@ -935,9 +1008,7 @@ export function mount(root) {
       const it = S.items[i];
       b.classList.toggle('cur', i === sess.index);
       b.classList.toggle('sel', S.compareSel.includes(it.id));
-      b.querySelector('.dots').innerHTML = A.copiedPaths(it.id)
-        .map((p) => `<span style="background:${A.targetByPath(p)?.color || '#9A9A9A'}"></span>`)
-        .join('');
+      setDots(b, it.id);
       const edited = !A.isIdentity(A.editsOf(it.id));
       const mark = b.querySelector('.edit');
       if (edited && !mark) b.querySelector('.th-img').insertAdjacentHTML('beforeend', `<span class="edit">${icons.pen}</span>`);
@@ -945,11 +1016,20 @@ export function mount(root) {
       sharpBadge(b, it.id);
     }
     renderStripInfo(list);
-    // aktuelles Bild in die Mitte der Filmleiste scrollen
+    // aktuelles Bild in die Mitte der Filmleiste scrollen – erst im nächsten Bildaufbau. Sofort
+    // ausgemessen müsste der Browser die gerade geänderte Seite zusätzlich neu vermessen (erzwungenes
+    // Layout); so geschieht das einmal pro Bild, und schnelle Tastendrücke werden zusammengefasst.
     if (lastScrolled !== sess.index) {
       lastScrolled = sess.index;
-      const b = el.querySelector(`.thumb[data-i="${sess.index}"]`);
-      if (b) el.scrollTo({ left: b.offsetLeft - el.clientWidth / 2 + b.offsetWidth / 2, behavior: 'smooth' });
+      if (!stripScrollPending) {
+        stripScrollPending = true;
+        requestAnimationFrame(() => {
+          stripScrollPending = false;
+          const strip = $('#thumbs');
+          const b = strip?.querySelector(`.thumb[data-i="${sess.index}"]`);
+          if (b) strip.scrollTo({ left: b.offsetLeft - strip.clientWidth / 2 + b.offsetWidth / 2, behavior: flying ? 'auto' : 'smooth' });
+        });
+      }
     }
   }
 
@@ -1044,8 +1124,8 @@ export function mount(root) {
       for (const en of entries) {
         const it = S.items[Number(en.target.dataset.i)];
         if (!it) continue;
-        if (!en.isIntersecting) dropThumb(it);
-        else if (!S.thumbs.has(it.id)) queueThumb(it);
+        if (!en.isIntersecting) leaveThumb(it);
+        else enterThumb(it);
       }
       pump();
     },
@@ -1074,6 +1154,9 @@ export function mount(root) {
   }
 
   function renderGrid() {
+    diag.time('Raster zeichnen', renderGridNow);
+  }
+  function renderGridNow() {
     const el = $('#gcells');
     const list = A.visibleIndices();
     el.style.gridTemplateColumns = `repeat(auto-fill, minmax(${gridSize()}px, 1fr))`;
@@ -1096,9 +1179,7 @@ export function mount(root) {
       b.classList.toggle('cur', on);
       b.setAttribute('aria-selected', on);
       b.classList.toggle('sel', S.compareSel.includes(it.id));
-      b.querySelector('.dots').innerHTML = A.copiedPaths(it.id)
-        .map((p) => `<span style="background:${A.targetByPath(p)?.color || '#9A9A9A'}"></span>`)
-        .join('');
+      setDots(b, it.id);
       const edited = !A.isIdentity(A.editsOf(it.id));
       const mark = b.querySelector('.edit');
       if (edited && !mark) b.insertAdjacentHTML('beforeend', `<span class="edit">${icons.pen}</span>`);
@@ -1210,6 +1291,43 @@ export function mount(root) {
   // dran, und Bilder, die wieder aus dem Blick sind, fliegen aus der Warteschlange.
   const THUMB_PARALLEL = Math.max(2, Math.min(4, (navigator.hardwareConcurrency || 4) >> 1));
 
+  // Beim Scrollen nicht jedes vorbeiziehende Vorschaubild laden, sondern erst, wenn eine Kachel kurz
+  // sichtbar bleibt – dann bekommen die Bilder, bei denen man anhält, die ganze Übertragung.
+  // Ohne Scrollen (Öffnen, Sprung zum Bild) sofort.
+  let lastStripScroll = 0;
+  const visTimers = new Map();
+  for (const id of ['#thumbs', '#gridview']) {
+    $(id)?.addEventListener('scroll', () => (lastStripScroll = performance.now()), { passive: true });
+  }
+  function enterThumb(it) {
+    if (S.thumbs.has(it.id) || visTimers.has(it.id)) return;
+    if (performance.now() - lastStripScroll > 150) return wantThumb(it);
+    visTimers.set(
+      it.id,
+      setTimeout(() => {
+        visTimers.delete(it.id);
+        wantThumb(it);
+        pump();
+      }, 70)
+    );
+  }
+  function leaveThumb(it) {
+    clearTimeout(visTimers.get(it.id));
+    visTimers.delete(it.id);
+    dropThumb(it);
+  }
+
+  // Pfad schon vom Einlesen bekannt (Vorschaubild lag im Speicher): sofort zeigen, ohne Rückfrage.
+  // Sonst über die Warteschlange.
+  function wantThumb(it) {
+    if (S.thumbs.has(it.id)) return;
+    if (it.thumb) {
+      diag.queued(it.id);
+      diag.path(it.id, 'list', 0);
+      showThumb(it, it.thumb);
+    } else queueThumb(it);
+  }
+
   function queueThumb(it) {
     const at = thumbQueue.indexOf(it);
     if (at >= 0) thumbQueue.splice(at, 1);
@@ -1283,6 +1401,7 @@ export function mount(root) {
         if (it) diag.failed(it.id);
         if (!it || thumbRetried.has(it.id)) return;
         thumbRetried.add(it.id);
+        it.thumb = null; // Pfad aus der Liste stimmt nicht mehr
         if (thumbRetried.size === 1) console.warn('Vorschaubild ließ sich nicht anzeigen, wird neu angefragt:', img.src);
         S.thumbs.delete(it.id);
         img.remove();
@@ -1332,7 +1451,7 @@ export function mount(root) {
   function histogramSvg(it) {
     const h = S.histos.get(it.id);
     if (!h) {
-      if (!histoPending.has(it.id)) {
+      if (!histoPending.has(it.id) && !flying) {
         histoPending.add(it.id);
         api
           .histogram(it)
@@ -1400,7 +1519,7 @@ export function mount(root) {
     }
     if (hidden) return;
     const info = S.infos.get(it.id);
-    if (!info && !infoPending.has(it.id)) {
+    if (!info && !infoPending.has(it.id) && !flying) {
       infoPending.add(it.id);
       api.info(it).then((x) => {
         S.infos.set(it.id, x);
@@ -1469,7 +1588,8 @@ export function mount(root) {
 
   let steps = 0; // für den Zoom-Tipp
   let zoomUsed = false;
-  function step(dir, { toFinish = true } = {}) {
+  function step(dir, { toFinish = true, fast = false } = {}) {
+    flying = fast;
     if (cropping) return;
     introProgress();
     if (viewer.isZoomed()) zoomUsed = true;
@@ -1903,8 +2023,8 @@ export function mount(root) {
       else if (is('bare')) { e.preventDefault(); toggleBare(); }
       return;
     }
-    if (is('next')) { e.preventDefault(); step(1); }
-    else if (is('prev')) { e.preventDefault(); step(-1); }
+    if (is('next')) { e.preventDefault(); step(1, { fast: e.repeat }); }
+    else if (is('prev')) { e.preventDefault(); step(-1, { fast: e.repeat }); }
     else if (is('copy1')) { e.preventDefault(); if (!e.repeat && sess.targets[0]) copyKey(sess.targets[0].key); }
     else if (is('del')) { e.preventDefault(); if (!e.repeat) del(); }
     else if (is('rotate')) { if (!e.repeat) rotate(); }
@@ -1934,7 +2054,9 @@ export function mount(root) {
     peek = wasZoomed ? null : { t: Date.now(), v };
   }
   const onKeyUp = (e) => {
-    if (!peek || normKey(e) !== keys.zoom) return;
+    const k = normKey(e);
+    if (flying && (k === keys.next || k === keys.prev)) settle();
+    if (!peek || k !== keys.zoom) return;
     const p = peek;
     peek = null;
     if (Date.now() - p.t > 250 && p.v.isZoomed()) p.v.toggle100(); // losgelassen → wieder ganzes Bild
@@ -2113,6 +2235,8 @@ export function mount(root) {
       clearInterval(timer);
       gridObserver.disconnect();
       thumbObserver.disconnect();
+      for (const t of visTimers.values()) clearTimeout(t);
+      clearTimeout(settleTimer);
       window.removeEventListener('fs-change', onFsChange);
       document.body.classList.remove('bare', 'bare-show');
       document.removeEventListener('click', closeFilterMenu);

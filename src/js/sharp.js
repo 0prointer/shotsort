@@ -9,6 +9,7 @@
 import { api } from './api.js';
 import { S } from './state.js';
 import * as A from './actions.js';
+import * as diag from './diag.js';
 
 const SERIES_RATIO = 0.5; // in einer Serie: deutlich weniger scharf als das schärfste Bild
 const SHOOT_RATIO = 0.35; // einzeln: deutlich weniger scharf als ein typisches Bild des Shootings
@@ -62,7 +63,7 @@ export function startSharpness(onChange) {
     onChange?.();
   }
   const needSharp = (it) => rate && !(it.id in sess.sharp);
-  const needThumb = (it) => !S.thumbs.has(it.id) && !prepared.has(it.id);
+  const needThumb = (it) => !it.thumb && !S.thumbs.has(it.id) && !prepared.has(it.id);
   // Was schon im Vorschau-Speicher liegt (z. B. beim Fortsetzen einer Sitzung), muss nicht noch
   // einmal angefragt werden – einmal gesammelt nachsehen, dann zählt der Hinweis nur echte Arbeit
   (async () => {
@@ -98,7 +99,8 @@ export function startSharpness(onChange) {
     else Object.assign(progress, { running: true, rating: sharpLeft > 0, done: 0, total: todo.length, since: Date.now() });
     emit();
     let i = 0;
-    let done = 0;
+    let lastShown = Date.now();
+    let lastSaved = Date.now();
     const worker = async () => {
       while (t === token && i < todo.length) {
         // Vorschaubilder in der Filmleiste haben Vorrang – sonst teilen sich beide den Prozessor
@@ -111,10 +113,20 @@ export function startSharpness(onChange) {
           } catch {
             sess.sharp[it.id] = null; // nicht lesbar – keine Markierung
           }
-          if (t === token && ++done % 6 === 0) {
-            recompute();
-            onChange?.();
-            A.save(); // laufend sichern – sonst fehlen die Werte nach Verlassen und Fortsetzen
+          if (t === token) {
+            // Markierungen höchstens alle 1,5 s neu bestimmen und zeigen, laufend sichern höchstens
+            // alle 10 s (sonst fehlen die Werte nach Verlassen und Fortsetzen). Öfter kostet die
+            // Oberfläche spürbar Zeit – bei 1000 Bildern wurde sonst über 300-mal gespeichert.
+            const ms = Date.now();
+            if (ms - lastShown >= 1500) {
+              lastShown = ms;
+              recompute();
+              onChange?.();
+            }
+            if (ms - lastSaved >= 10000) {
+              lastSaved = ms;
+              A.save();
+            }
           }
           if (t === token && --sharpLeft === 0) progress.rating = false;
         }
@@ -158,6 +170,9 @@ export function stopSharpness() {
 
 /** Markierungen aus den vorhandenen Werten neu bestimmen. */
 export function recompute() {
+  diag.time('Schärfe: Markierungen bestimmen', recomputeNow);
+}
+function recomputeNow() {
   const best = new Set();
   const blurry = new Set();
   const sh = S.session?.sharp || {};

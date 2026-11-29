@@ -27,11 +27,17 @@ pub struct Item {
     /// Kurzbeschreibung, z. B. "CR3 + JPG"
     pub kind: String,
     pub bytes: u64,
+    /// Vorschaubild im Vorschau-Speicher, wenn es schon da ist – dann zeigt die Filmleiste es
+    /// ohne Rückfrage (wird nach dem Einlesen ergänzt)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumb: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct ScanResult {
     pub items: Vec<Item>,
+    /// Zeitmessung: so lange hat das Nachsehen der Vorschaubilder gedauert (ms)
+    pub thumbs_ms: u64,
     pub videos: usize,
     pub others: usize,
 }
@@ -197,6 +203,7 @@ fn to_item(g: Group) -> Item {
         taken: None,
         kind,
         bytes,
+        thumb: None,
     }
 }
 
@@ -281,6 +288,7 @@ pub fn scan(
         items,
         videos,
         others,
+        thumbs_ms: 0,
     })
 }
 

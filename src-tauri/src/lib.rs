@@ -142,11 +142,25 @@ async fn scan_folder(
     // Diese Nummer gehört zu diesem Lauf – ein früherer, noch laufender Lauf hört damit auf
     let counter = run.0.clone();
     let mine = counter.fetch_add(1, Ordering::SeqCst) + 1;
+    let cache = cache_dir(&app)?;
     blocking(move || {
         let cancelled = move || counter.load(Ordering::Relaxed) != mine;
-        scan::scan(&app, &root, subfolders, &sort, &exclude, &cancelled)
+        let mut res = scan::scan(&app, &root, subfolders, &sort, &exclude, &cancelled)?;
+        let t = std::time::Instant::now();
+        fill_thumbs(&cache, &mut res.items);
+        res.thumbs_ms = t.elapsed().as_millis() as u64;
+        Ok(res)
     })
     .await
+}
+
+/// Vorschaubilder, die schon im Vorschau-Speicher liegen, gleich in die Bildliste schreiben.
+/// Die Dateiinfos sind vom Einlesen noch frisch – das kostet je Bild nur Bruchteile einer
+/// Millisekunde und erspart der Filmleiste später die Rückfrage für jedes Bild.
+fn fill_thumbs(cache: &Path, items: &mut [scan::Item]) {
+    for it in items.iter_mut() {
+        it.thumb = preview::thumb_cached(cache, opt_path(&it.raw), opt_path(&it.main));
+    }
 }
 
 /// Laufendes Einlesen beenden (Knopf „Abbrechen“ bzw. Verlassen der Ladeansicht).
@@ -187,6 +201,7 @@ async fn folder_stamp(
 /// Neu hinzugekommene Bilder einlesen (alle, deren ID noch nicht in `known` steht).
 #[tauri::command]
 async fn scan_new(
+    app: AppHandle,
     path: String,
     subfolders: bool,
     exclude: Option<Vec<String>>,
@@ -198,7 +213,13 @@ async fn scan_new(
     }
     let exclude = exclude.unwrap_or_default();
     let known: HashSet<String> = known.into_iter().collect();
-    blocking(move || Ok(scan::scan_new(&root, subfolders, &exclude, &known))).await
+    let cache = cache_dir(&app)?;
+    blocking(move || {
+        let mut res = scan::scan_new(&root, subfolders, &exclude, &known);
+        fill_thumbs(&cache, &mut res.items);
+        Ok(res)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -461,20 +482,30 @@ fn reveal_path(app: AppHandle, path: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+// Laden und Speichern laufen im Hintergrund (async + blocking). Als einfache Befehle liefen sie im
+// Hauptstrang – solange eine Datei geschrieben wurde, konnte Tauri dann weder andere Antworten
+// noch Vorschaubilder ausliefern.
 #[tauri::command]
-fn store_get(app: AppHandle, name: String) -> Result<Option<String>, String> {
+async fn store_get(app: AppHandle, name: String) -> Result<Option<String>, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let p = files::store_path(&dir, &name)?;
-    Ok(std::fs::read_to_string(p).ok())
+    blocking(move || Ok(std::fs::read_to_string(p).ok())).await
 }
 
+/// Schreibvorgänge nacheinander, damit sich zwei Aufrufe für dieselbe Datei nicht in die Quere kommen
+static STORE_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[tauri::command]
-fn store_set(app: AppHandle, name: String, content: String) -> Result<(), String> {
+async fn store_set(app: AppHandle, name: String, content: String) -> Result<(), String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     let p = files::store_path(&dir, &name)?;
-    let tmp = p.with_extension("tmp");
-    std::fs::write(&tmp, content).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+    blocking(move || {
+        let _lock = STORE_WRITE.lock().unwrap_or_else(|e| e.into_inner());
+        let tmp = p.with_extension("tmp");
+        std::fs::write(&tmp, content).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, &p).map_err(|e| e.to_string())
+    })
+    .await
 }
 
 /// Gelöschte Bilder aller Quellordner endgültig in den Papierkorb des Systems legen.

@@ -58,6 +58,7 @@ export class Viewer {
 
   destroy() {
     clearTimeout(this.loadTimer);
+    cancelAnimationFrame(this.layoutFrame);
     this.ro.disconnect();
     this.stage.innerHTML = '';
   }
@@ -74,13 +75,15 @@ export class Viewer {
     }, 150);
   }
 
-  async show({ src, baseRot = 0, edits, view = null }) {
+  /** quiet: keinen Hinweis „Lade Vorschau …“ – das bisherige Bild (z. B. ein Platzhalter) bleibt stehen. */
+  async show({ src, baseRot = 0, edits, view = null, quiet = false }) {
     clearTimeout(this.loadTimer);
     const token = ++this.token;
     this.msg.classList.add('hidden');
-    this.loadTimer = setTimeout(() => {
-      if (token === this.token) this.message('Lade Vorschau …');
-    }, 150);
+    if (!quiet)
+      this.loadTimer = setTimeout(() => {
+        if (token === this.token) this.message('Lade Vorschau …');
+      }, 150);
     for (const m of Object.values(this.masks)) m.classList.add('hidden');
     this.baseRot = baseRot;
     this.edits = edits || { rot: 0, angle: 0, crop: null };
@@ -104,6 +107,16 @@ export class Viewer {
     this.view = view ? { ...view } : { zrel: 1, nx: 0.5, ny: 0.5 };
     this.layout();
     return true;
+  }
+
+  /** Neu einpassen, aber erst im nächsten Bildaufbau (mehrere Anfragen werden zusammengefasst).
+   *  Sofort ausgemessen müsste der Browser die gerade geänderte Seite zusätzlich neu vermessen. */
+  layoutSoon() {
+    if (this.layoutFrame) return;
+    this.layoutFrame = requestAnimationFrame(() => {
+      this.layoutFrame = 0;
+      this.layout();
+    });
   }
 
   message(text) {

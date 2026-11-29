@@ -4,6 +4,7 @@ const T = window.__TAURI__;
 
 /** Dauer der Aufrufe je Befehl – für die Zeitmessung (diag.js, Strg+Umschalt+D) */
 export const cmdStats = new Map();
+const storeChain = new Map();
 
 export const invoke = (cmd, args) => {
   let s = cmdStats.get(cmd);
@@ -78,7 +79,14 @@ export const api = {
   reveal: (path) => invoke('reveal_path', { path }),
   openPath: (path, with_) => invoke('open_path', { path, with: with_ || null }),
   storeGet: (name) => invoke('store_get', { name }),
-  storeSet: (name, content) => invoke('store_set', { name, content }),
+  // Speichern läuft in Rust im Hintergrund – je Datei die Reihenfolge einhalten, damit nie ein
+  // älterer Stand einen neueren überschreibt
+  storeSet: (name, content) => {
+    const run = (storeChain.get(name) || Promise.resolve()).catch(() => {}).then(() => invoke('store_set', { name, content }));
+    storeChain.set(name, run);
+    run.finally(() => storeChain.get(name) === run && storeChain.delete(name)).catch(() => {});
+    return run;
+  },
   storeList: (prefix) => invoke('store_list', { prefix }),
   storeRemove: (name) => invoke('store_remove', { name }),
   folderStamp: (path, subfolders, exclude = []) => invoke('folder_stamp', { path, subfolders, exclude }),

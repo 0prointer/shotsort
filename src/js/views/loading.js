@@ -4,6 +4,7 @@ import { api, listen } from '../api.js';
 import { S, go } from '../state.js';
 import { esc, $, fmtInt, icons, confirmDialog } from '../ui.js';
 import { newSession } from '../store.js';
+import * as diag from '../diag.js';
 
 export function mount(root) {
   const sess = S.session;
@@ -62,6 +63,7 @@ export function mount(root) {
       if (cancelled) return;
       S.items = res.items;
       S.videos = res.videos;
+      diag.scanInfo(res.items, res.thumbs_ms);
       await checkSameImages(res.items);
       if (cancelled) return;
       sess.total = res.items.length;

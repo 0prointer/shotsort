@@ -16,7 +16,38 @@ let otherNet = [];
 let firstFill = null; // Zeit vom Öffnen des Sortierers, bis alle sichtbaren Vorschaubilder da sind
 let mountAt = null;
 let provider = null;
+let scan = null;
+const parts = new Map(); // Programmteile: Name -> Dauern
+
+/** Das Einlesen meldet, wie viele Vorschaubild-Pfade es gleich mitgeliefert hat. */
+export function scanInfo(items, ms) {
+  scan = { total: items.length, known: items.filter((it) => it.thumb).length, ms: ms ?? '?' };
+}
+
+const sizes = new Map(); // Name -> { n, last }
+/** Größe (z. B. einer gespeicherten Datei) mitschreiben. */
+export function size(name, chars) {
+  const e = sizes.get(name) || { n: 0, last: 0 };
+  e.n++;
+  e.last = chars;
+  sizes.set(name, e);
+}
+
+/** Dauer eines Programmteils mitschreiben (z. B. Filmleiste zeichnen, Speichern). */
+export function time(name, fn) {
+  const t = now();
+  try {
+    return fn();
+  } finally {
+    const d = now() - t;
+    let a = parts.get(name);
+    if (!a) parts.set(name, (a = []));
+    if (a.length < 5000) a.push(d);
+  }
+}
 const longTasks = { n: 0, ms: 0, max: 0 };
+// Lange Bildaufbauten (Long Animation Frames): wofür die Oberfläche die Zeit braucht
+let frames = [];
 
 try {
   performance.setResourceTimingBufferSize(20000);
@@ -34,6 +65,13 @@ try {
 } catch {
   /* nicht jede WebView kennt das */
 }
+try {
+  new PerformanceObserver((list) => {
+    for (const e of list.getEntries()) if (frames.length < 5000) frames.push(e);
+  }).observe({ type: 'long-animation-frame', buffered: true });
+} catch {
+  /* nicht jede WebView kennt das */
+}
 
 export function reset() {
   since = now();
@@ -45,6 +83,9 @@ export function reset() {
   firstFill = null;
   mountAt = null;
   Object.assign(longTasks, { n: 0, ms: 0, max: 0 });
+  frames = [];
+  parts.clear();
+  sizes.clear();
   cmdStats.clear();
   try {
     performance.clearResourceTimings();
@@ -144,7 +185,13 @@ function passive() {
   if (firstFill != null) L.push(`Filmleiste nach dem Öffnen gefüllt: ${Math.round(firstFill)} ms`);
   L.push('');
   L.push('Sichtbar → Pfad bekannt');
-  for (const how of ['batch', 'single', 'retry']) {
+  if (scan)
+    L.push(
+      scan.ms === '?'
+        ? 'Einlesen: ACHTUNG – der Rust-Teil ist noch der alte (liefert keine Vorschaubild-Pfade). Bitte neu bauen.'
+        : `Einlesen: ${scan.known} von ${scan.total} Vorschaubildern schon im Speicher, Nachsehen dauerte ${scan.ms} ms`
+    );
+  for (const how of ['list', 'batch', 'single', 'retry']) {
     const a = by(how);
     if (a.length) L.push(`  ${how.padEnd(7)} ${st(a.map((r) => (r.q != null ? r.path - r.q : null)))}`);
   }
@@ -156,10 +203,60 @@ function passive() {
   L.push(`Bilder, die beim Aufbau der Leiste schon bekannt waren: ${counts.loadedOther}, Laden ${st(otherNet)}`);
   L.push(`Sammelabfragen: ${counts.batches}, Bilder darin: ${counts.batchItems}, davon im Speicher: ${counts.batchHits}, Dauer ${st(batchMs)}`);
   L.push(`Lange Aufgaben der Oberfläche (> 50 ms): ${longTasks.n}, zusammen ${Math.round(longTasks.ms)} ms, längste ${Math.round(longTasks.max)} ms`);
+  L.push(...frameLines());
+  if (parts.size) {
+    L.push('');
+    L.push('Programmteile (Dauer je Aufruf)');
+    const sum = (a) => a.reduce((x, y) => x + y, 0);
+    for (const [k, a] of [...parts.entries()].sort((x, y) => sum(y[1]) - sum(x[1])))
+      L.push(`  ${k.padEnd(32)} zusammen ${String(Math.round(sum(a))).padStart(5)} ms  ${st(a)}`);
+  }
+  for (const [k, e] of sizes) L.push(`  ${k}: ${e.n}× gespeichert, zuletzt ${Math.round(e.last / 1024)} KB`);
   L.push('');
   L.push('Aufrufe an Rust (seit Beginn der Messung)');
   const rows = [...cmdStats.entries()].sort((a, b) => b[1].ms.length - a[1].ms.length);
   for (const [cmd, s] of rows) L.push(`  ${cmd.padEnd(16)} ${st(s.ms)}  gleichzeitig max ${s.maxBusy}`);
+  return L;
+}
+
+function frameLines() {
+  const L = [''];
+  if (!frames.length) {
+    L.push('Lange Bildaufbauten: keine (oder die WebView kann das nicht messen)');
+    return L;
+  }
+  let total = 0;
+  let script = 0;
+  let layout = 0;
+  let forced = 0;
+  let before = 0;
+  const src = new Map();
+  for (const f of frames) {
+    const end = f.startTime + f.duration;
+    total += f.duration;
+    if (f.styleAndLayoutStart > 0) layout += end - f.styleAndLayoutStart;
+    if (f.renderStart > 0 && f.styleAndLayoutStart > 0) before += f.styleAndLayoutStart - f.renderStart;
+    for (const sc of f.scripts || []) {
+      script += sc.duration;
+      forced += sc.forcedStyleAndLayoutDuration || 0;
+      const file = (sc.sourceURL || '').split('/').pop() || '–';
+      const key = `${sc.invokerType || '?'} · ${sc.invoker || '?'} · ${sc.sourceFunctionName || '(anonym)'} @ ${file}:${sc.sourceCharPosition ?? '?'}`;
+      const e = src.get(key) || { n: 0, ms: 0, forced: 0, max: 0 };
+      e.n++;
+      e.ms += sc.duration;
+      e.forced += sc.forcedStyleAndLayoutDuration || 0;
+      e.max = Math.max(e.max, sc.duration);
+      src.set(key, e);
+    }
+  }
+  const r = (x) => Math.round(x);
+  L.push(`Lange Bildaufbauten (> 50 ms): ${frames.length}, zusammen ${r(total)} ms`);
+  L.push(`  davon Programmcode ${r(script)} ms (darin erzwungenes Layout ${r(forced)} ms)`);
+  L.push(`  davon Darstellen: Animationsrahmen ${r(before)} ms, Stil + Layout + Zeichnen ${r(layout)} ms`);
+  L.push(`  Rest (Bilder entpacken, Warten u. a.) ${r(Math.max(0, total - script - layout - before))} ms`);
+  L.push('  Größte Verursacher im Programmcode:');
+  const top = [...src.entries()].sort((a, b) => b[1].ms - a[1].ms).slice(0, 10);
+  for (const [k, e] of top) L.push(`    ${String(r(e.ms)).padStart(6)} ms  ${String(e.n).padStart(4)}×  max ${r(e.max)} ms  Layout ${r(e.forced)} ms  ${k}`);
   return L;
 }
 
@@ -265,7 +362,7 @@ function envLines() {
     `Bilder im Shooting: ${p.items ?? '–'}, Quelle auf ${drive(p.source)}, Vorschau-Speicher auf ${drive(p.cache)}`,
     `Vorschaubilder parallel: ${p.parallel ?? '–'}, Warteschlange jetzt: ${p.queue ?? '–'}, in Arbeit: ${p.busy ?? '–'}`,
     `Hintergrundarbeit: ${p.background || '–'}`,
-    `Messzeitraum: ${Math.round((now() - since) / 1000)} s`,
+    `Messzeitraum: ${Math.round((now() - since) / 1000)} s · Filmleiste ${document.body.classList.contains('diag-plain') ? 'OHNE' : 'mit'} Optimierung`,
   ];
 }
 
@@ -283,6 +380,7 @@ export async function showReport() {
         <h2>Zeitmessung Vorschaubilder</h2>
         <p class="small muted" id="diag-state">Messe … (einige Sekunden)</p>
         <textarea id="diag-text" readonly spellcheck="false"></textarea>
+        <label class="row small"><input type="checkbox" id="diag-plain"${document.body.classList.contains('diag-plain') ? ' checked' : ''}> Filmleiste und Raster ohne die Optimierung beim Seitenaufbau (zum Vergleich, gilt bis zum Neustart)</label>
         <div class="actions">
           <button class="btn" data-a="reset" title="Gesammelte Werte verwerfen und neu mitmessen">Neu beginnen</button>
           <button class="btn" data-a="close">Schließen</button>
@@ -304,6 +402,7 @@ export async function showReport() {
   };
   document.addEventListener('keydown', onKey, true);
   host.querySelector('[data-a="close"]').onclick = close;
+  host.querySelector('#diag-plain').onchange = (e) => document.body.classList.toggle('diag-plain', e.target.checked);
   host.querySelector('[data-a="reset"]').onclick = () => {
     reset();
     if (provider) mountAt = null;
