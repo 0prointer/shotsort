@@ -46,6 +46,7 @@ export const api = {
   quickCount: (path, subfolders, exclude = []) => invoke('quick_count', { path, subfolders, exclude }),
   preview: (it) => invoke('get_preview', { raw: it.raw, main: it.main }),
   thumb: (it) => invoke('get_thumb', { raw: it.raw, main: it.main }),
+  thumbsCached: (items) => invoke('thumbs_cached', { items: items.map((it) => ({ raw: it.raw, main: it.main })) }),
   info: (it) => invoke('get_info', { raw: it.raw, main: it.main }),
   medium: (it) => invoke('get_medium', { raw: it.raw, main: it.main }),
   focusMask: (it) => invoke('focus_mask', { raw: it.raw, main: it.main }),

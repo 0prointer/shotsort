@@ -63,66 +63,85 @@ export function startSharpness(onChange) {
   }
   const needSharp = (it) => rate && !(it.id in sess.sharp);
   const needThumb = (it) => !S.thumbs.has(it.id) && !prepared.has(it.id);
-  // ab dem aktuellen Bild nach vorne, dann der Rest – so ist zuerst fertig, was man als Nächstes sieht
-  const n = S.items.length;
-  const todo = [];
-  for (let k = 0; k < n; k++) {
-    const it = S.items[(sess.index + k) % n];
-    if (!A.isDeleted(it.id) && (needSharp(it) || needThumb(it))) todo.push(it);
-  }
-  if (!todo.length) return emit();
-  let sharpLeft = todo.filter(needSharp).length;
-  if (continued) Object.assign(progress, { running: true, rating: sharpLeft > 0, total: progress.done + todo.length });
-  else Object.assign(progress, { running: true, rating: sharpLeft > 0, done: 0, total: todo.length, since: Date.now() });
-  emit();
-  let i = 0;
-  let done = 0;
-  const worker = async () => {
-    while (t === token && i < todo.length) {
-      // Vorschaubilder in der Filmleiste haben Vorrang – sonst teilen sich beide den Prozessor
-      while (t === token && S.thumbLoad?.() > 0) await new Promise((r) => setTimeout(r, 150));
-      if (t !== token || i >= todo.length) return;
-      const it = todo[i++];
-      if (needSharp(it)) {
-        try {
-          sess.sharp[it.id] = await api.sharpness(it);
-        } catch {
-          sess.sharp[it.id] = null; // nicht lesbar – keine Markierung
-        }
-        if (t === token && ++done % 6 === 0) {
-          recompute();
-          onChange?.();
-        }
-        if (t === token && --sharpLeft === 0) progress.rating = false;
-      }
-      // Vorschaubild auf der Festplatte anlegen. Meist hat es die Schärfe-Bewertung schon getan,
-      // dann ist das nur eine schnelle Nachfrage. Angezeigt wird es erst, wenn das Bild ins Blickfeld
-      // kommt – dann liegt es aber schon bereit.
-      if (t === token && needThumb(it)) {
-        try {
-          await api.thumb(it);
-        } catch {
-          /* dann entsteht es später beim Hinscrollen */
-        }
-        prepared.add(it.id);
-      }
-      if (t === token) {
-        progress.done++;
-        emit();
+  // Was schon im Vorschau-Speicher liegt (z. B. beim Fortsetzen einer Sitzung), muss nicht noch
+  // einmal angefragt werden – einmal gesammelt nachsehen, dann zählt der Hinweis nur echte Arbeit
+  (async () => {
+    const ask = S.items.filter((it) => !A.isDeleted(it.id) && needThumb(it));
+    if (ask.length) {
+      try {
+        const have = await api.thumbsCached(ask);
+        ask.forEach((it, k) => have[k] && prepared.add(it.id));
+      } catch {
+        /* dann wird eben einzeln nachgefragt */
       }
     }
-  };
-  // zwei gleichzeitig: schnell genug, ohne das Blättern auszubremsen
-  Promise.all([worker(), worker()]).then(() => {
     if (t !== token) return;
-    progress.running = false;
-    progress.rating = false;
+    run();
+  })();
+
+  function run() {
+    // ab dem aktuellen Bild nach vorne, dann der Rest – so ist zuerst fertig, was man als Nächstes sieht
+    const n = S.items.length;
+    const todo = [];
+    for (let k = 0; k < n; k++) {
+      const it = S.items[(sess.index + k) % n];
+      if (!A.isDeleted(it.id) && (needSharp(it) || needThumb(it))) todo.push(it);
+    }
+    if (!todo.length) return emit();
+    let sharpLeft = todo.filter(needSharp).length;
+    if (continued) Object.assign(progress, { running: true, rating: sharpLeft > 0, total: progress.done + todo.length });
+    else Object.assign(progress, { running: true, rating: sharpLeft > 0, done: 0, total: todo.length, since: Date.now() });
     emit();
-    if (!rate) return;
-    recompute();
-    onChange?.();
-    A.save();
-  });
+    let i = 0;
+    let done = 0;
+    const worker = async () => {
+      while (t === token && i < todo.length) {
+        // Vorschaubilder in der Filmleiste haben Vorrang – sonst teilen sich beide den Prozessor
+        while (t === token && S.thumbLoad?.() > 0) await new Promise((r) => setTimeout(r, 150));
+        if (t !== token || i >= todo.length) return;
+        const it = todo[i++];
+        if (needSharp(it)) {
+          try {
+            sess.sharp[it.id] = await api.sharpness(it);
+          } catch {
+            sess.sharp[it.id] = null; // nicht lesbar – keine Markierung
+          }
+          if (t === token && ++done % 6 === 0) {
+            recompute();
+            onChange?.();
+            A.save(); // laufend sichern – sonst fehlen die Werte nach Verlassen und Fortsetzen
+          }
+          if (t === token && --sharpLeft === 0) progress.rating = false;
+        }
+        // Vorschaubild auf der Festplatte anlegen. Meist hat es die Schärfe-Bewertung schon getan,
+        // dann ist das nur eine schnelle Nachfrage. Angezeigt wird es erst, wenn das Bild ins Blickfeld
+        // kommt – dann liegt es aber schon bereit.
+        if (t === token && needThumb(it)) {
+          try {
+            await api.thumb(it);
+          } catch {
+            /* dann entsteht es später beim Hinscrollen */
+          }
+          prepared.add(it.id);
+        }
+        if (t === token) {
+          progress.done++;
+          emit();
+        }
+      }
+    };
+    // zwei gleichzeitig: schnell genug, ohne das Blättern auszubremsen
+    Promise.all([worker(), worker()]).then(() => {
+      if (t !== token) return;
+      progress.running = false;
+      progress.rating = false;
+      emit();
+      if (!rate) return;
+      recompute();
+      onChange?.();
+      A.save();
+    });
+  }
 }
 
 export function stopSharpness() {

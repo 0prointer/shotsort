@@ -278,6 +278,11 @@ fn thumb_path(cache: &Path, raw: Option<&Path>, main: Option<&Path>) -> Result<P
     Ok(cache.join(format!("{}.jpg", cache_key(key_src, "thumb"))))
 }
 
+/// Liegt das Vorschaubild schon im Vorschau-Speicher? (erstellt nichts)
+pub fn thumb_cached(cache: &Path, raw: Option<&Path>, main: Option<&Path>) -> bool {
+    thumb_path(cache, raw, main).map_or(false, |p| p.exists())
+}
+
 /// Vorschaubild aus einem schon geladenen Bild speichern (360 Pixel, aufrecht).
 fn save_thumb(
     img: &DynamicImage,

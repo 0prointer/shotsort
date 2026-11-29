@@ -265,6 +265,27 @@ async fn get_thumb(
     blocking(move || preview::thumb(&cache, opt_path(&raw), opt_path(&main))).await
 }
 
+/// Ein Bild, wie die Oberfläche es kennt (RAW und/oder Hauptdatei).
+#[derive(serde::Deserialize)]
+struct ImageRef {
+    raw: Option<String>,
+    main: Option<String>,
+}
+
+/// Welche Vorschaubilder liegen schon im Vorschau-Speicher? Für viele Bilder auf einmal,
+/// damit die Hintergrundarbeit beim Fortsetzen nur noch das Fehlende anfragt. Erstellt nichts.
+#[tauri::command]
+async fn thumbs_cached(app: AppHandle, items: Vec<ImageRef>) -> Result<Vec<bool>, String> {
+    let cache = cache_dir(&app)?;
+    blocking(move || {
+        Ok(items
+            .iter()
+            .map(|it| preview::thumb_cached(&cache, opt_path(&it.raw), opt_path(&it.main)))
+            .collect())
+    })
+    .await
+}
+
 #[tauri::command]
 async fn clip_mask(
     app: AppHandle,
@@ -521,6 +542,7 @@ pub fn run() {
             cancel_scan,
             quick_count,
             folder_stamp,
+            thumbs_cached,
             scan_new,
             create_dirs,
             cache_info,
