@@ -40,7 +40,7 @@ export function mount(root) {
           .then((p) => {
             S.thumbs.set(it.id, p);
             const cell = $(`.trash-tile[data-id="${CSS.escape(it.id)}"] .trash-img`);
-            if (cell && !cell.querySelector('img')) cell.innerHTML = `<img src="${fileSrc(p)}" alt="">`;
+            if (cell && !cell.querySelector('img')) cell.innerHTML = `<img src="${fileSrc(p)}" alt="" decoding="async">`;
           })
           .catch(() => {});
       }
@@ -79,7 +79,7 @@ export function mount(root) {
         .map((it) => {
           const th = S.thumbs.get(it.id);
           return `<div class="trash-tile" data-id="${esc(it.id)}">
-            <div class="trash-img">${th ? `<img src="${fileSrc(th)}" alt="">` : ''}</div>
+            <div class="trash-img">${th ? `<img src="${fileSrc(th)}" alt="" decoding="async">` : ''}</div>
             <div class="trash-meta"><span class="trash-name" title="${esc(it.files.map(basename).join(', '))}">${esc(it.name)}</span>
               <span class="muted tiny">${esc(it.kind)} · ${fmtBytes(it.bytes)}</span></div>
             <button class="btn sm" data-restore="${esc(it.id)}">${icons.restore} Wiederherstellen</button>

@@ -227,7 +227,22 @@ export function mount(root) {
     },
     { passive: false }
   );
+  // Maus über der Serien-Spalte: nur die Spalte leuchtet, nicht das Bild (früher per :has(:hover) –
+  // das lässt den Browser bei jeder Mausbewegung über der Filmleiste viele Kacheln prüfen)
+  let serHover = null;
+  const setSerHover = (b) => {
+    if (b === serHover) return;
+    serHover?.classList.remove('ser-hover');
+    serHover = b;
+    b?.classList.add('ser-hover');
+  };
+  $('#thumbs').addEventListener('pointerover', (e) => setSerHover(e.target.closest?.('.ser-side')?.closest('.thumb') || null));
+  $('#thumbs').addEventListener('pointerleave', () => setSerHover(null));
+
   // eigene, schmale Scrollleiste für die Filmleiste (die native lässt sich in WebView2 nicht zuverlässig verschmälern)
+  // Breiten nur messen, wenn sich Fenster oder Bildliste ändern; beim Scrollen nur die Position
+  // nachführen (sonst vermisst der Browser bei jedem Scroll-Ereignis die ganze Filmleiste)
+  let sbSize = null;
   function updateStripBar() {
     const el = $('#thumbs');
     const bar = $('#strip-sb');
@@ -235,15 +250,27 @@ export function mount(root) {
     if (!el || !bar || !th) return;
     const w = el.clientWidth;
     const sw = el.scrollWidth;
-    if (!w || sw <= w + 1) return bar.classList.add('hidden');
+    if (!w || sw <= w + 1) {
+      sbSize = null;
+      return bar.classList.add('hidden');
+    }
     bar.classList.remove('hidden');
     const tw = bar.clientWidth;
-    const len = Math.max(32, (tw * w) / sw);
-    const pos = ((tw - len) * el.scrollLeft) / (sw - w);
-    th.style.width = len + 'px';
+    sbSize = { w, sw, tw, len: Math.max(32, (tw * w) / sw) };
+    th.style.width = sbSize.len + 'px';
+    moveStripBar();
+  }
+  let sbFrame = 0;
+  function moveStripBar() {
+    sbFrame = 0;
+    const el = $('#thumbs');
+    const th = $('#sb-thumb');
+    if (!sbSize || !el || !th) return;
+    const { w, sw, tw, len } = sbSize;
+    const pos = ((tw - len) * Math.min(el.scrollLeft, sw - w)) / (sw - w);
     th.style.transform = `translateX(${pos}px)`;
   }
-  $('#thumbs').addEventListener('scroll', updateStripBar, { passive: true });
+  $('#thumbs').addEventListener('scroll', () => sbFrame || (sbFrame = requestAnimationFrame(moveStripBar)), { passive: true });
   new ResizeObserver(updateStripBar).observe($('#thumbs'));
   $('#strip-sb').addEventListener('pointerdown', (e) => {
     const el = $('#thumbs');
@@ -871,7 +898,10 @@ export function mount(root) {
       .join('');
     if (cell._dots === html) return;
     cell._dots = html;
-    cell.querySelector('.dots').innerHTML = html;
+    const dots = cell.querySelector('.dots');
+    dots.innerHTML = html;
+    // leeres Kästchen ausblenden (früher per :has() – das lässt den Browser bei jeder Änderung viele Kacheln prüfen)
+    dots.parentElement.classList.toggle('empty', !html && !dots.nextElementSibling);
   }
 
   function sharpBadge(cell, id) {
@@ -993,14 +1023,14 @@ export function mount(root) {
               }
               const title = r ? `${esc(it.name)} · Serie mit ${r.size} Bildern` : esc(it.name);
               return `<button class="thumb${cls}" data-i="${i}" title="${title}" aria-label="${title}">
-                <span class="th-img"><span class="th-pic">${th ? `<img src="${fileSrc(th)}" alt="">` : ''}<span class="th-mark"><span class="dots"></span>${showKind(it) ? `<span class="th-kind">${esc(showKind(it))}</span>` : ''}</span></span></span>${label}</button>`;
+                <span class="th-img"><span class="th-pic">${th ? `<img src="${fileSrc(th)}" alt="" decoding="async">` : ''}<span class="th-mark${showKind(it) ? '' : ' empty'}"><span class="dots"></span>${showKind(it) ? `<span class="th-kind">${esc(showKind(it))}</span>` : ''}</span></span></span>${label}</button>`;
             })
             .join('')
         : '<span class="muted small" style="padding:0 8px;white-space:nowrap">Keine Bilder in diesem Filter</span>';
       $$('.thumb', el).forEach((b) => thumbObserver.observe(b));
       lastScrolled = -1;
+      requestAnimationFrame(updateStripBar); // Inhalt neu: Breiten neu messen
     }
-    requestAnimationFrame(updateStripBar);
     // Markierungen aktualisieren
     for (const b of el.children) {
       if (!b.dataset.i) continue;
@@ -1148,7 +1178,7 @@ export function mount(root) {
           pre = `<div class="g-group"><div class="g-ser"><span>Serie · ${r.size} Bilder</span><button class="btn sm" data-series="${esc(it.id)}" title="Alle Bilder dieser Serie nebeneinander vergleichen">Vergleichen</button></div>`;
         }
         const post = r?.last ? '</div>' : '';
-        return `${pre}<button class="gcell" data-i="${i}"${r ? ` data-ser="${serNo}"` : ''} role="option" title="${esc(it.name)}" aria-label="${esc(it.name)}"><span class="th-pic">${th ? `<img src="${fileSrc(th)}" alt="">` : ''}<span class="th-mark"><span class="dots"></span>${showKind(it) ? `<span class="th-kind">${esc(showKind(it))}</span>` : ''}</span></span></button>${post}`;
+        return `${pre}<button class="gcell" data-i="${i}"${r ? ` data-ser="${serNo}"` : ''} role="option" title="${esc(it.name)}" aria-label="${esc(it.name)}"><span class="th-pic">${th ? `<img src="${fileSrc(th)}" alt="" decoding="async">` : ''}<span class="th-mark${showKind(it) ? '' : ' empty'}"><span class="dots"></span>${showKind(it) ? `<span class="th-kind">${esc(showKind(it))}</span>` : ''}</span></span></button>${post}`;
       })
       .join('');
   }
@@ -1350,7 +1380,7 @@ export function mount(root) {
     for (const b of $$(`.thumb[data-i="${n}"], .gcell[data-i="${n}"]`)) {
       const box = b.querySelector('.th-pic') || b;
       if (!box.querySelector('img')) {
-        box.insertAdjacentHTML('afterbegin', `<img src="${fileSrc(p)}" alt="">`);
+        box.insertAdjacentHTML('afterbegin', `<img src="${fileSrc(p)}" alt="" decoding="async">`);
         diag.shown(it.id);
       }
     }

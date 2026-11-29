@@ -538,7 +538,7 @@ body.diag-plain .thumb { content-visibility: visible; contain-intrinsic-size: no
   position: absolute; top: 3px; right: 3px; display: flex; align-items: center; gap: 4px; padding: 2px 4px; line-height: 1;
   border-radius: 4px; background: rgba(0,0,0,.62); color: #fff; font-size: 10px; font-weight: 600; letter-spacing: -.01em; pointer-events: none;
 }
-.th-mark:not(:has(.dots span)):not(:has(.th-kind)) { display: none; }
+.th-mark.empty { display: none; }
 .th-mark .dots:empty { display: none; }
 .dots { display: flex; gap: 3px; }
 .dots span { width: 8px; height: 8px; border-radius: var(--r-full); }
@@ -573,7 +573,7 @@ body.diag-plain .thumb { content-visibility: visible; contain-intrinsic-size: no
 .thumb .ser-go { display: flex; flex: none; }
 .thumb .ser-go svg { width: 13px; height: 13px; }
 .thumb .ser-side:hover { color: var(--accent); background: color-mix(in srgb, var(--text) 13%, transparent); }
-.thumb:not(.cur):not(.sel):has(.ser-side:hover)::after { background: transparent; } /* nur die Spalte leuchtet, nicht das Bild */
+.thumb.ser-hover:not(.cur):not(.sel)::after { background: transparent; } /* nur die Spalte leuchtet, nicht das Bild */
 
 /* Punkt am Zahnrad, wenn ein Update bereitsteht */
 body.upd-avail #gear, body.upd-avail #t-set { position: relative; }
@@ -662,7 +662,9 @@ body.bare.bare-show .topbar, body.bare.bare-show .filmstrip { display: flex; }
 body.bare .stage { background: #000; }
 body.bare .topbar { position: fixed; top: 0; left: 0; right: 0; z-index: 30; }
 body.bare .topbar, body.bare .vtools, body.bare .filmstrip {
-  background: color-mix(in srgb, var(--bg2) 88%, transparent); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  /* fast deckend statt Unschärfe (backdrop-filter): Die müsste der Browser bei jedem Bildwechsel und
+     Scrollen für die ganze Leiste neu berechnen */
+  background: color-mix(in srgb, var(--bg2) 96%, transparent);
 }
 body.bare .sorter .top-stack { top: 12px; }
 body.bare.bare-show .sorter .top-stack { top: calc(var(--top-h, 53px) + 12px); }
@@ -805,11 +807,18 @@ body.bare.bare-show .sorter .top-stack .badges { margin-right: calc(var(--side-w
 
 /* Live-Überwachung (unten rechts in der Filmleiste) */
 .live-pill { gap: 6px; color: var(--muted); }
-.live-pill i { width: 7px; height: 7px; border-radius: 50%; background: var(--muted); opacity: .6; }
+.live-pill i { position: relative; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); opacity: .6; }
 .live-pill.on { color: var(--text); }
-.live-pill.on i { background: var(--ok); opacity: 1; box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); animation: live-pulse 2.4s ease-in-out infinite; }
-@keyframes live-pulse { 50% { box-shadow: 0 0 0 1px color-mix(in srgb, var(--ok) 10%, transparent); } }
-@media (prefers-reduced-motion: reduce) { .live-pill.on i { animation: none; } }
+.live-pill.on i { background: var(--ok); opacity: 1; }
+/* Ring um den Punkt: nur Deckkraft und Größe animiert – das erledigt die Grafikkarte allein. Ein animierter
+   Schatten (box-shadow) ließ den Browser sonst ununterbrochen 60-mal pro Sekunde neu zeichnen. */
+.live-pill.on i::after {
+  content: ''; position: absolute; inset: -3px; border-radius: 50%;
+  border: 3px solid color-mix(in srgb, var(--ok) 25%, transparent);
+  animation: live-pulse 2.4s ease-in-out infinite;
+}
+@keyframes live-pulse { 50% { opacity: .4; transform: scale(.7); } }
+@media (prefers-reduced-motion: reduce) { .live-pill.on i::after { animation: none; } }
 
 /* Schnellstart */
 .qs-plan { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--bg2); }
