@@ -14,7 +14,8 @@ anlegen – genau die Nummer aus `src-tauri/Cargo.toml`, ohne „v“.
 
 ### Verbessert
 
-- **Filmleiste reagiert schneller:** Nach schnellem Scrollen erscheinen die Vorschaubilder dort, wo man anhält, zuerst – statt erst alle, an denen man vorbeigescrollt ist. Die Schärfe-Bewertung im Hintergrund wartet so lange.
+- **Filmleiste reagiert schneller:** Nach schnellem Scrollen erscheinen die Vorschaubilder dort, wo man anhält, zuerst – statt erst alle, an denen man vorbeigescrollt ist. Die Arbeit im Hintergrund wartet so lange.
+- **Vorschaubilder werden im Hintergrund vorbereitet:** Nach dem Öffnen eines Shootings erstellt ShotSort nach und nach die Vorschaubilder aller Bilder, ab dem aktuellen Bild. Danach ist das Scrollen überall sofort flüssig. Die Schärfe-Bewertung legt sie gleich mit an, ohne doppelte Arbeit.
 - **Schnellerer Start:** Das Fenster erscheint sofort mit einem schlichten Ladebildschirm im gewählten Farbschema, statt einige Sekunden gar nichts zu zeigen.
 
 ## 1.3.0

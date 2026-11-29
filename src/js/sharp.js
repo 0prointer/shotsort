@@ -1,4 +1,5 @@
-// Schärfe-Erkennung: rechnet im Hintergrund für jedes Bild einen Schärfe-Wert aus (Rust: sharpness)
+// Hintergrundarbeit während einer Sitzung: Vorschaubilder vorbereiten und Schärfe erkennen.
+// Die Schärfe-Erkennung rechnet für jedes Bild einen Schärfe-Wert aus (Rust: sharpness)
 // und leitet daraus zwei Markierungen ab:
 // - S.sharpBest: das schärfste Bild jeder Serie
 // - S.blurry:    möglicherweise unscharfe Bilder
@@ -14,22 +15,43 @@ const SHOOT_RATIO = 0.35; // einzeln: deutlich weniger scharf als ein typisches 
 
 let token = 0;
 
-/** Analyse starten (oder neu starten). onChange wird zwischendurch und am Ende aufgerufen. */
+// Vorschaubilder, die in dieser Sitzung schon im Hintergrund vorbereitet wurden –
+// damit ein Neustart (z. B. wenn live neue Bilder kommen) nicht alles erneut anfragt
+let preparedFor = null;
+let prepared = new Set();
+
+/**
+ * Hintergrundarbeit starten (oder neu starten), ab dem aktuellen Bild:
+ * - Schärfe bewerten (wenn eingeschaltet). Rust legt dabei das Vorschaubild gleich mit an.
+ * - Vorschaubilder für die Filmleiste vorbereiten, auch für Bilder, die gerade nicht zu sehen sind –
+ *   so ist das Scrollen später überall sofort flüssig.
+ * Beides wartet, solange in der Filmleiste sichtbare Vorschaubilder fehlen.
+ * onChange wird zwischendurch und am Ende aufgerufen (nur wenn Schärfe bewertet wird).
+ */
 export function startSharpness(onChange) {
   const t = ++token;
   S.sharpBest = new Set();
   S.blurry = new Set();
-  if (S.settings.detectBlur === false || !S.session) return;
+  if (!S.session) return;
   const sess = S.session;
-  sess.sharp = sess.sharp || {};
-  recompute();
-  onChange?.();
+  if (preparedFor !== sess) {
+    preparedFor = sess;
+    prepared = new Set();
+  }
+  const rate = S.settings.detectBlur !== false;
+  if (rate) {
+    sess.sharp = sess.sharp || {};
+    recompute();
+    onChange?.();
+  }
+  const needSharp = (it) => rate && !(it.id in sess.sharp);
+  const needThumb = (it) => !S.thumbs.has(it.id) && !prepared.has(it.id);
   // ab dem aktuellen Bild nach vorne, dann der Rest – so ist zuerst fertig, was man als Nächstes sieht
   const n = S.items.length;
   const todo = [];
   for (let k = 0; k < n; k++) {
     const it = S.items[(sess.index + k) % n];
-    if (!(it.id in sess.sharp) && !A.isDeleted(it.id)) todo.push(it);
+    if (!A.isDeleted(it.id) && (needSharp(it) || needThumb(it))) todo.push(it);
   }
   if (!todo.length) return;
   let i = 0;
@@ -40,20 +62,33 @@ export function startSharpness(onChange) {
       while (t === token && S.thumbLoad?.() > 0) await new Promise((r) => setTimeout(r, 150));
       if (t !== token || i >= todo.length) return;
       const it = todo[i++];
-      try {
-        sess.sharp[it.id] = await api.sharpness(it);
-      } catch {
-        sess.sharp[it.id] = null; // nicht lesbar – keine Markierung
+      if (needSharp(it)) {
+        try {
+          sess.sharp[it.id] = await api.sharpness(it);
+        } catch {
+          sess.sharp[it.id] = null; // nicht lesbar – keine Markierung
+        }
+        if (t === token && ++done % 6 === 0) {
+          recompute();
+          onChange?.();
+        }
       }
-      if (t === token && ++done % 6 === 0) {
-        recompute();
-        onChange?.();
+      // Vorschaubild auf der Festplatte anlegen. Meist hat es die Schärfe-Bewertung schon getan,
+      // dann ist das nur eine schnelle Nachfrage. Angezeigt wird es erst, wenn das Bild ins Blickfeld
+      // kommt – dann liegt es aber schon bereit.
+      if (t === token && needThumb(it)) {
+        try {
+          await api.thumb(it);
+        } catch {
+          /* dann entsteht es später beim Hinscrollen */
+        }
+        prepared.add(it.id);
       }
     }
   };
   // zwei gleichzeitig: schnell genug, ohne das Blättern auszubremsen
   Promise.all([worker(), worker()]).then(() => {
-    if (t !== token) return;
+    if (t !== token || !rate) return;
     recompute();
     onChange?.();
     A.save();

@@ -218,29 +218,52 @@ pub fn load_upright(
     main: Option<&Path>,
 ) -> Result<DynamicImage, String> {
     let p = preview(cache, raw, main)?;
-    let src = PathBuf::from(&p.src);
-    let img = image::open(&src).map_err(|e| format!("Bild konnte nicht gelesen werden: {e}"))?;
-    if main.map_or(false, |m| is_browser_image(m) && m == src.as_path()) {
-        let o = meta::read_exif(&src)
+    let img = image::open(&p.src).map_err(|e| format!("Bild konnte nicht gelesen werden: {e}"))?;
+    Ok(upright(img, &p, main))
+}
+
+/// Bild so drehen, wie die Oberfläche es zeigt: ein JPG/PNG anhand seiner EXIF-Daten,
+/// eine RAW-Vorschau um `p.rotate`. Funktioniert auch für ein bereits verkleinertes Bild.
+fn upright(img: DynamicImage, p: &Preview, main: Option<&Path>) -> DynamicImage {
+    let src = Path::new(&p.src);
+    if main.map_or(false, |m| is_browser_image(m) && m == src) {
+        let o = meta::read_exif(src)
             .map(|e| meta::orientation(&e))
             .unwrap_or(1);
-        Ok(apply_orientation(img, o))
+        apply_orientation(img, o)
     } else {
-        Ok(match p.rotate {
+        match p.rotate {
             90 => img.rotate90(),
             180 => img.rotate180(),
             270 => img.rotate270(),
             _ => img,
-        })
+        }
     }
 }
 
-pub fn thumb(cache: &Path, raw: Option<&Path>, main: Option<&Path>) -> Result<String, String> {
+/// Wo das Vorschaubild für die Filmleiste liegt.
+fn thumb_path(cache: &Path, raw: Option<&Path>, main: Option<&Path>) -> Result<PathBuf, String> {
     let key_src = raw.or(main).ok_or("Keine Datei")?;
-    let out = cache.join(format!("{}.jpg", cache_key(key_src, "thumb")));
+    Ok(cache.join(format!("{}.jpg", cache_key(key_src, "thumb"))))
+}
+
+/// Vorschaubild aus einem schon geladenen Bild speichern (360 Pixel, aufrecht).
+fn save_thumb(
+    img: &DynamicImage,
+    p: &Preview,
+    main: Option<&Path>,
+    out: &Path,
+) -> Result<(), String> {
+    save_jpeg(&upright(img.thumbnail(360, 360), p, main), out, 80)
+}
+
+pub fn thumb(cache: &Path, raw: Option<&Path>, main: Option<&Path>) -> Result<String, String> {
+    let out = thumb_path(cache, raw, main)?;
     if !out.exists() {
-        let img = load_upright(cache, raw, main)?;
-        save_jpeg(&img.thumbnail(360, 360), &out, 80)?;
+        let p = preview(cache, raw, main)?;
+        let img =
+            image::open(&p.src).map_err(|e| format!("Bild konnte nicht gelesen werden: {e}"))?;
+        save_thumb(&img, &p, main, &out)?;
     }
     Ok(out.to_string_lossy().to_string())
 }
@@ -395,6 +418,13 @@ pub fn sharpness(cache: &Path, raw: Option<&Path>, main: Option<&Path>) -> Resul
         return Ok(v);
     }
     let img = image::open(&p.src).map_err(|e| e.to_string())?;
+    // Das Bild ist ohnehin geladen: Vorschaubild für die Filmleiste gleich mit speichern,
+    // dann ist es da, bevor man hinscrollt (Fehler hier sind egal – dann entsteht es später)
+    if let Ok(t) = thumb_path(cache, raw, main) {
+        if !t.exists() {
+            let _ = save_thumb(&img, &p, main, &t);
+        }
+    }
     let gray = img.thumbnail(1600, 1600).to_luma8();
     let (w, h) = (gray.width() as usize, gray.height() as usize);
     if w < 32 || h < 32 {
