@@ -15,6 +15,19 @@ const SHOOT_RATIO = 0.35; // einzeln: deutlich weniger scharf als ein typisches 
 
 let token = 0;
 
+/**
+ * Fortschritt der Hintergrundarbeit – für den Hinweis unten in der Sortieransicht.
+ * running: läuft gerade · rating: Schärfe-Bewertung noch nicht fertig (Filter unvollständig)
+ * done/total: erledigte und anstehende Bilder dieses Laufs · since: Startzeit des Laufs
+ */
+export const progress = { running: false, rating: false, done: 0, total: 0, since: 0 };
+let listener = null;
+/** Eine Funktion, die bei jeder Änderung des Fortschritts aufgerufen wird (null = keine). */
+export function onProgress(fn) {
+  listener = fn;
+}
+const emit = () => listener?.();
+
 // Vorschaubilder, die in dieser Sitzung schon im Hintergrund vorbereitet wurden –
 // damit ein Neustart (z. B. wenn live neue Bilder kommen) nicht alles erneut anfragt
 let preparedFor = null;
@@ -32,7 +45,11 @@ export function startSharpness(onChange) {
   const t = ++token;
   S.sharpBest = new Set();
   S.blurry = new Set();
-  if (!S.session) return;
+  // Neustart während eines laufenden Durchgangs (z. B. neue Live-Bilder): Hinweis zählt weiter
+  const continued = progress.running && preparedFor === S.session;
+  progress.running = false;
+  progress.rating = false;
+  if (!S.session) return emit();
   const sess = S.session;
   if (preparedFor !== sess) {
     preparedFor = sess;
@@ -53,7 +70,11 @@ export function startSharpness(onChange) {
     const it = S.items[(sess.index + k) % n];
     if (!A.isDeleted(it.id) && (needSharp(it) || needThumb(it))) todo.push(it);
   }
-  if (!todo.length) return;
+  if (!todo.length) return emit();
+  let sharpLeft = todo.filter(needSharp).length;
+  if (continued) Object.assign(progress, { running: true, rating: sharpLeft > 0, total: progress.done + todo.length });
+  else Object.assign(progress, { running: true, rating: sharpLeft > 0, done: 0, total: todo.length, since: Date.now() });
+  emit();
   let i = 0;
   let done = 0;
   const worker = async () => {
@@ -72,6 +93,7 @@ export function startSharpness(onChange) {
           recompute();
           onChange?.();
         }
+        if (t === token && --sharpLeft === 0) progress.rating = false;
       }
       // Vorschaubild auf der Festplatte anlegen. Meist hat es die Schärfe-Bewertung schon getan,
       // dann ist das nur eine schnelle Nachfrage. Angezeigt wird es erst, wenn das Bild ins Blickfeld
@@ -84,11 +106,19 @@ export function startSharpness(onChange) {
         }
         prepared.add(it.id);
       }
+      if (t === token) {
+        progress.done++;
+        emit();
+      }
     }
   };
   // zwei gleichzeitig: schnell genug, ohne das Blättern auszubremsen
   Promise.all([worker(), worker()]).then(() => {
-    if (t !== token || !rate) return;
+    if (t !== token) return;
+    progress.running = false;
+    progress.rating = false;
+    emit();
+    if (!rate) return;
     recompute();
     onChange?.();
     A.save();
@@ -97,6 +127,9 @@ export function startSharpness(onChange) {
 
 export function stopSharpness() {
   token++;
+  progress.running = false;
+  progress.rating = false;
+  emit();
 }
 
 /** Markierungen aus den vorhandenen Werten neu bestimmen. */

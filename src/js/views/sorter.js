@@ -8,7 +8,7 @@ import { setFullscreen, toggleFullscreen } from '../fullscreen.js';
 import { editTargetDialog } from '../targetDialog.js';
 import * as A from '../actions.js';
 import { setTipHost, showIntro, introProgress, introVisible, closeIntro, tip } from '../tips.js';
-import { startSharpness, stopSharpness, recompute as recomputeSharp } from '../sharp.js';
+import { startSharpness, stopSharpness, recompute as recomputeSharp, progress as bgProgress, onProgress as onBgProgress } from '../sharp.js';
 import { startLive, stopLive, insertItems, liveOn } from '../live.js';
 import { COLORS, folderName, saveSettings } from '../store.js';
 import { normKey, isMod, isMac, keyLabel, MOD, helpList, REVEAL_LABEL } from '../keys.js';
@@ -59,6 +59,7 @@ export function mount(root) {
               </div>
               <div class="bb-r">
                 <span class="bb-status" id="slabel" aria-live="polite"></span>
+                <span class="bg-work hidden" id="bg-work"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" class="bg-track"/><circle cx="8" cy="8" r="6" class="bg-fill" id="bg-fill"/></svg><span id="bg-txt"></span></span>
                 <button class="pill live-pill" id="b-live"></button>
                 <span class="pill-hint hidden" id="cmphint"></span><button class="pill hidden" id="serinfo"></button>
                 <div class="pill-group hidden" id="selinfo"><button class="pill" id="sel-go"></button><button class="pill pill-x" id="sel-x" aria-label="Auswahl aufheben" title="Auswahl aufheben">✕</button></div>
@@ -714,7 +715,7 @@ export function mount(root) {
       ['all', 'Alle Bilder', alive.length, null],
       ['unseen', 'Nicht angesehen', S.filter === 'unseen' ? A.visibleIndices().length : unseen, null],
       ['none', 'Nicht kopiert', none, null],
-      ...(S.settings.detectBlur === false ? [] : [['blurry', 'Möglicherweise unscharf', S.filter === 'blurry' ? A.visibleIndices().length : [...(S.blurry || [])].filter((id) => !A.isDeleted(id)).length, null]]),
+      ...(S.settings.detectBlur === false ? [] : [['blurry', 'Möglicherweise unscharf' + (bgProgress.rating ? ' · Bewertung läuft' : ''), S.filter === 'blurry' ? A.visibleIndices().length : [...(S.blurry || [])].filter((id) => !A.isDeleted(id)).length, null]]),
       ...sess.targets.map((t) => [t.path, t.name, A.countIn(t.path), t]),
     ];
     const current = opts.find((o) => o[0] === S.filter) || opts[0];
@@ -1900,6 +1901,34 @@ export function mount(root) {
     if (comparing()) cmp.render();
     if (S.blurry.size) tip('blur', 'Möglicherweise unscharfe Bilder sind markiert – der Filter zeigt sie gesammelt');
   };
+  // Hinweis unten: Hintergrundarbeit (Vorschaubilder, Schärfe) – erst ab 2 Sekunden Dauer,
+  // damit bei kleinen Shootings nichts kurz aufblitzt
+  let bgTimer = 0;
+  let bgRating = false;
+  function renderBg() {
+    const el = $('#bg-work');
+    if (!el) return;
+    const p = bgProgress;
+    const wait = p.since + 2000 - Date.now();
+    clearTimeout(bgTimer);
+    if (p.running && wait > 0) bgTimer = setTimeout(renderBg, wait);
+    const show = p.running && wait <= 0 && p.total > 0;
+    el.classList.toggle('hidden', !show);
+    if (show) {
+      const frac = Math.min(1, p.done / p.total);
+      $('#bg-fill').style.strokeDasharray = `${(frac * 37.7).toFixed(1)} 37.7`;
+      $('#bg-txt').textContent = `Bilder werden vorbereitet · ${fmtInt(p.done)} von ${fmtInt(p.total)}`;
+      el.title = p.rating
+        ? 'Vorschaubilder und Schärfe-Bewertung laufen im Hintergrund. Du kannst normal weiterarbeiten. Bis alles fertig ist, zeigt der Filter „Möglicherweise unscharf“ noch nicht alle Bilder.'
+        : 'Vorschaubilder werden im Hintergrund vorbereitet, damit das Scrollen überall flüssig ist. Du kannst normal weiterarbeiten.';
+    }
+    // Filter-Beschriftung aktualisieren, sobald die Schärfe-Bewertung fertig ist
+    if (bgRating !== p.rating) {
+      bgRating = p.rating;
+      renderFilters();
+    }
+  }
+  onBgProgress(renderBg);
   startSharpness(onSharp);
 
   // Live-Überwachung: neue Bilder im Quellordner erscheinen in der Filmleiste
@@ -1947,6 +1976,8 @@ export function mount(root) {
     unmount() {
       setTipHost(null);
       S.thumbLoad = null;
+      onBgProgress(null);
+      clearTimeout(bgTimer);
       stopSharpness();
       stopLive();
       document.body.dataset.vm = '';

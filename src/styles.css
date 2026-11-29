@@ -843,3 +843,12 @@ body.bare.bare-show .sorter .top-stack .badges { margin-right: calc(var(--side-w
   .set-nav-btn.on::before { left: 12px; right: 12px; top: auto; bottom: 2px; width: auto; height: 2px; }
   .set-inner { padding: 20px 18px 40px; }
 }
+
+/* Hintergrundarbeit (unten in der Leiste): ruhiger Kreis, der sich mit dem Fortschritt füllt */
+.bg-work { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; cursor: default; }
+.bg-work.hidden { display: none; }
+.bg-work svg { width: 14px; height: 14px; transform: rotate(-90deg); flex: none; }
+.bg-work circle { fill: none; stroke-width: 2.5; }
+.bg-work .bg-track { stroke: var(--border2); }
+.bg-work .bg-fill { stroke: var(--muted); stroke-linecap: round; stroke-dasharray: 0 37.7; transition: stroke-dasharray .3s; }
+@media (max-width: 900px) { .bg-work #bg-txt { display: none; } }
