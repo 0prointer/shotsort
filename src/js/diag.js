@@ -20,8 +20,17 @@ let scan = null;
 const parts = new Map(); // Programmteile: Name -> Dauern
 
 /** Das Einlesen meldet, wie viele Vorschaubild-Pfade es gleich mitgeliefert hat. */
-export function scanInfo(items, ms) {
-  scan = { total: items.length, known: items.filter((it) => it.thumb).length, ms: ms ?? '?' };
+export function scanInfo(res, totalMs) {
+  const items = res.items || [];
+  scan = {
+    total: items.length,
+    known: items.filter((it) => it.thumb).length,
+    ms: res.thumbs_ms ?? '?',
+    files: res.files_ms,
+    times: res.times_ms,
+    timesKnown: res.times_known,
+    all: Math.round(totalMs),
+  };
 }
 
 const sizes = new Map(); // Name -> { n, last }
@@ -87,6 +96,7 @@ export function reset() {
   parts.clear();
   sizes.clear();
   cmdStats.clear();
+  invoke('diag_rust_clear').catch(() => {});
   try {
     performance.clearResourceTimings();
   } catch {
@@ -191,6 +201,10 @@ function passive() {
         ? 'Einlesen: ACHTUNG – der Rust-Teil ist noch der alte (liefert keine Vorschaubild-Pfade). Bitte neu bauen.'
         : `Einlesen: ${scan.known} von ${scan.total} Vorschaubildern schon im Speicher, Nachsehen dauerte ${scan.ms} ms`
     );
+  if (scan && scan.files != null)
+    L.push(
+      `Einlesen gesamt ${scan.all} ms: Dateien suchen ${scan.files} ms · Aufnahmezeiten ${scan.times} ms (${scan.timesKnown} von ${scan.total} gemerkt, Rest aus den Dateien gelesen) · Vorschaubilder nachsehen ${scan.ms} ms`
+    );
   for (const how of ['list', 'batch', 'single', 'retry']) {
     const a = by(how);
     if (a.length) L.push(`  ${how.padEnd(7)} ${st(a.map((r) => (r.q != null ? r.path - r.q : null)))}`);
@@ -216,6 +230,7 @@ function passive() {
   L.push('Aufrufe an Rust (seit Beginn der Messung)');
   const rows = [...cmdStats.entries()].sort((a, b) => b[1].ms.length - a[1].ms.length);
   for (const [cmd, s] of rows) L.push(`  ${cmd.padEnd(16)} ${st(s.ms)}  gleichzeitig max ${s.maxBusy}`);
+  L.push(...rustSteps);
   return L;
 }
 
@@ -369,6 +384,7 @@ function envLines() {
 // ---------------- Bericht ----------------
 
 let busy = false;
+let rustSteps = [];
 
 export async function showReport() {
   if (busy) return;
@@ -418,6 +434,17 @@ export async function showReport() {
     host.querySelector('#diag-state').textContent = 'Kopiert – einfach in den Chat einfügen.';
   };
 
+  rustSteps = [];
+  try {
+    const r = await invoke('diag_rust');
+    const rows = Object.entries(r || {}).sort((a, b) => b[1].reduce((x, y) => x + y, 0) - a[1].reduce((x, y) => x + y, 0));
+    if (rows.length) {
+      rustSteps.push('  Arbeitsschritte im Rust-Teil (Vorschaubilder, Schärfe):');
+      for (const [k, a] of rows) rustSteps.push(`    ${k.padEnd(38)} ${st(a)}`);
+    }
+  } catch {
+    /* alter Rust-Teil */
+  }
   const L = ['=== ShotSort Zeitmessung ===', ...envLines(), '', '--- Beim Benutzen mitgemessen ---', ...passive(), '', '--- Gezielte Messungen ---'];
   ta.value = L.join('\n') + '\n…';
   try {

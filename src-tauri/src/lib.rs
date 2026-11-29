@@ -2,6 +2,7 @@
 //! Hier sind alle Befehle, die die Oberfläche (src/) aufrufen kann.
 
 mod copy;
+mod diag;
 mod edits;
 mod files;
 mod meta;
@@ -145,7 +146,15 @@ async fn scan_folder(
     let cache = cache_dir(&app)?;
     blocking(move || {
         let cancelled = move || counter.load(Ordering::Relaxed) != mine;
-        let mut res = scan::scan(&app, &root, subfolders, &sort, &exclude, &cancelled)?;
+        let mut res = scan::scan(
+            &app,
+            &root,
+            subfolders,
+            &sort,
+            &exclude,
+            &cancelled,
+            Some(&cache),
+        )?;
         let t = std::time::Instant::now();
         fill_thumbs(&cache, &mut res.items);
         res.thumbs_ms = t.elapsed().as_millis() as u64;
@@ -159,8 +168,24 @@ async fn scan_folder(
 /// Millisekunde und erspart der Filmleiste später die Rückfrage für jedes Bild.
 fn fill_thumbs(cache: &Path, items: &mut [scan::Item]) {
     for it in items.iter_mut() {
-        it.thumb = preview::thumb_cached(cache, opt_path(&it.raw), opt_path(&it.main));
+        let key_src = opt_path(&it.raw).or(opt_path(&it.main));
+        it.thumb = match (key_src, it.key_meta) {
+            // Dateiinfos vom Einlesen: nicht noch einmal von der Festplatte holen
+            (Some(src), Some(meta)) => preview::thumb_cached_with(cache, src, Some(meta)),
+            _ => preview::thumb_cached(cache, opt_path(&it.raw), opt_path(&it.main)),
+        };
     }
+}
+
+/// Zeitmessung (Strg+Umschalt+D): gemessene Dauern der Arbeitsschritte im Rust-Teil
+#[tauri::command]
+fn diag_rust() -> std::collections::HashMap<String, Vec<f32>> {
+    diag::all()
+}
+
+#[tauri::command]
+fn diag_rust_clear() {
+    diag::clear();
 }
 
 /// Laufendes Einlesen beenden (Knopf „Abbrechen“ bzw. Verlassen der Ladeansicht).
@@ -602,6 +627,8 @@ pub fn run() {
             thumbs_cached,
             diag_ping,
             diag_thumbs,
+            diag_rust,
+            diag_rust_clear,
             scan_new,
             create_dirs,
             cache_info,

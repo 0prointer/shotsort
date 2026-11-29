@@ -56,6 +56,7 @@ export function mount(root) {
     if (cancelled) un();
   });
 
+  const scanStart = performance.now();
   api
     .scan(sess.source, S.settings.subfolders, S.settings.sort, sess.targets.map((t) => t.path))
     .then(async (res) => {
@@ -63,7 +64,7 @@ export function mount(root) {
       if (cancelled) return;
       S.items = res.items;
       S.videos = res.videos;
-      diag.scanInfo(res.items, res.thumbs_ms);
+      diag.scanInfo(res, performance.now() - scanStart);
       await checkSameImages(res.items);
       if (cancelled) return;
       sess.total = res.items.length;

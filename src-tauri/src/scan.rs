@@ -3,6 +3,7 @@
 use crate::meta::{self, ext_lower, MAIN_EXT, RAW_EXT, VIDEO_EXT};
 use serde::Serialize;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tauri::{AppHandle, Emitter};
@@ -31,13 +32,23 @@ pub struct Item {
     /// ohne Rückfrage (wird nach dem Einlesen ergänzt)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thumb: Option<String>,
+    /// Fingerabdruck aller Dateien (Größe und Änderungszeit): Ändert sich eine Datei, ändert er sich auch
+    #[serde(skip)]
+    pub sig: u64,
+    /// Dateiinfos der Datei, aus der der Name des Vorschaubilds entsteht (RAW, sonst Hauptdatei)
+    #[serde(skip)]
+    pub key_meta: Option<crate::preview::FileMeta>,
 }
 
 #[derive(Serialize)]
 pub struct ScanResult {
     pub items: Vec<Item>,
-    /// Zeitmessung: so lange hat das Nachsehen der Vorschaubilder gedauert (ms)
+    /// Zeitmessung (ms): Vorschaubilder nachsehen, Dateien suchen, Aufnahmezeiten bestimmen
     pub thumbs_ms: u64,
+    pub files_ms: u64,
+    pub times_ms: u64,
+    /// Aufnahmezeiten aus dem Merkzettel (der Rest wurde aus den Dateien gelesen)
+    pub times_known: usize,
     pub videos: usize,
     pub others: usize,
 }
@@ -162,8 +173,12 @@ fn to_item(g: Group) -> Item {
     let mut main: Option<(usize, PathBuf)> = None;
     let mut xmp = None;
     let mut bytes = 0;
+    let mut metas: Vec<(&PathBuf, crate::preview::FileMeta)> = Vec::new();
     for f in &g.files {
-        bytes += std::fs::metadata(f).map(|m| m.len()).unwrap_or(0);
+        let m = std::fs::metadata(f).ok();
+        let len = m.as_ref().map_or(0, |m| m.len());
+        bytes += len;
+        metas.push((f, (len, m.and_then(|m| m.modified().ok()))));
         let ext = ext_lower(f);
         if RAW_EXT.contains(&ext.as_str()) {
             raw.get_or_insert_with(|| f.clone());
@@ -178,6 +193,16 @@ fn to_item(g: Group) -> Item {
         }
     }
     let main = main.map(|(_, p)| p);
+    // Fingerabdruck über alle Dateien (in fester Reihenfolge) und die Dateiinfos für den Vorschaubild-Namen
+    metas.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for (p, m) in &metas {
+        p.hash(&mut h);
+        m.hash(&mut h);
+    }
+    let sig = h.finish();
+    let key_src = raw.as_ref().or(main.as_ref());
+    let key_meta = key_src.and_then(|k| metas.iter().find(|(p, _)| *p == k).map(|(_, m)| *m));
     let up = |p: &Option<PathBuf>| p.as_ref().map(|p| ext_lower(p).to_uppercase());
     let kind = match (up(&raw), up(&main)) {
         (Some(r), Some(m)) => format!("{r} + {m}"),
@@ -204,6 +229,49 @@ fn to_item(g: Group) -> Item {
         kind,
         bytes,
         thumb: None,
+        sig,
+        key_meta,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Merkzettel der Aufnahmezeiten: Die Aufnahmezeit steht in den EXIF-Daten jeder Datei. Sie zu
+// lesen ist der teuerste Teil des Einlesens. Deshalb merkt sich ShotSort je Quellordner, welche
+// Aufnahmezeit zu welchem Bild gehört – zusammen mit dem Fingerabdruck der Dateien. Beim nächsten
+// Öffnen wird nur bei neuen oder geänderten Bildern nachgelesen. Der Merkzettel liegt im
+// Vorschau-Speicher (wird mit ihm geleert) und ist jederzeit verzichtbar.
+// ---------------------------------------------------------------------------
+
+type TimeMemo = HashMap<String, (u64, String)>;
+
+fn memo_path(cache: &Path, root: &Path) -> PathBuf {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    root.to_string_lossy().to_lowercase().hash(&mut h);
+    cache.join(format!("zeiten-{:016x}.json", h.finish()))
+}
+
+fn load_memo(path: &Path) -> TimeMemo {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+fn save_memo(path: &Path, items: &[Item]) {
+    let memo: TimeMemo = items
+        .iter()
+        .filter_map(|it| {
+            it.taken
+                .as_ref()
+                .map(|t| (it.id.clone(), (it.sig, t.clone())))
+        })
+        .collect();
+    let Ok(text) = serde_json::to_string(&memo) else {
+        return;
+    };
+    let tmp = path.with_extension("tmp");
+    if std::fs::write(&tmp, text).is_ok() {
+        let _ = std::fs::rename(&tmp, path);
     }
 }
 
@@ -238,14 +306,31 @@ pub fn scan(
     sort: &str,
     exclude: &[String],
     cancelled: &(dyn Fn() -> bool + Sync),
+    cache: Option<&Path>,
 ) -> Result<ScanResult, String> {
+    let t_files = std::time::Instant::now();
     let (groups, videos, others, _) = group_until(root, subfolders, exclude, cancelled);
     if cancelled() {
         return Err(CANCELLED.into());
     }
     let mut items: Vec<Item> = groups.into_iter().map(to_item).collect();
+    let files_ms = t_files.elapsed().as_millis() as u64;
     let total = items.len();
     let _ = app.emit("scan-progress", (0usize, total));
+
+    // Gemerkte Aufnahmezeiten übernehmen, wo sich die Dateien nicht geändert haben
+    let t_times = std::time::Instant::now();
+    let memo_file = cache.map(|c| memo_path(c, root));
+    let memo = memo_file.as_deref().map(load_memo).unwrap_or_default();
+    let mut times_known = 0;
+    for it in items.iter_mut() {
+        if let Some((sig, t)) = memo.get(&it.id) {
+            if *sig == it.sig {
+                it.taken = Some(t.clone());
+                times_known += 1;
+            }
+        }
+    }
 
     // Aufnahmezeiten parallel lesen – für die Reihenfolge und zum Erkennen von Serien
     let done = AtomicUsize::new(0);
@@ -262,7 +347,9 @@ pub fn scan(
                     if cancelled() {
                         return;
                     }
-                    it.taken = Some(capture_time(it));
+                    if it.taken.is_none() {
+                        it.taken = Some(capture_time(it));
+                    }
                     let n = done.fetch_add(1, Ordering::Relaxed) + 1;
                     if n % 20 == 0 || n == total {
                         let _ = app.emit("scan-progress", (n, total));
@@ -274,6 +361,13 @@ pub fn scan(
     if cancelled() {
         return Err(CANCELLED.into());
     }
+    // Merkzettel neu schreiben, wenn etwas dazugekommen ist, sich geändert hat oder weggefallen ist
+    if let Some(f) = &memo_file {
+        if times_known < total || memo.len() != total {
+            save_memo(f, &items);
+        }
+    }
+    let times_ms = t_times.elapsed().as_millis() as u64;
     if sort == "name" {
         items.sort_by(|a, b| a.dir.cmp(&b.dir).then_with(|| a.name.cmp(&b.name)));
     } else {
@@ -289,6 +383,9 @@ pub fn scan(
         videos,
         others,
         thumbs_ms: 0,
+        files_ms,
+        times_ms,
+        times_known,
     })
 }
 

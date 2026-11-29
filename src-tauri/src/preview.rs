@@ -9,6 +9,9 @@ use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+
+use crate::diag;
 
 #[derive(Serialize)]
 pub struct Preview {
@@ -27,12 +30,23 @@ pub struct Mask {
     pub dark: f64,
 }
 
+/// Dateiinfos, aus denen der Name im Vorschau-Speicher entsteht: Größe und Änderungszeit
+pub type FileMeta = (u64, Option<std::time::SystemTime>);
+
 pub fn cache_key(path: &Path, tag: &str) -> String {
+    let meta = fs::metadata(path)
+        .ok()
+        .map(|m| (m.len(), m.modified().ok()));
+    cache_key_with(path, meta, tag)
+}
+
+/// Wie `cache_key`, aber mit schon bekannten Dateiinfos (z. B. vom Einlesen) – ergibt denselben Namen.
+pub fn cache_key_with(path: &Path, meta: Option<FileMeta>, tag: &str) -> String {
     let mut h = DefaultHasher::new();
     path.hash(&mut h);
-    if let Ok(m) = fs::metadata(path) {
-        m.len().hash(&mut h);
-        if let Ok(t) = m.modified() {
+    if let Some((len, modified)) = meta {
+        len.hash(&mut h);
+        if let Some(t) = modified {
             t.hash(&mut h);
         }
     }
@@ -253,12 +267,18 @@ fn load_for_analysis(
     if let (None, Some(raw)) = (main, raw) {
         let out = cache.join(format!("{}.jpg", cache_key(raw, "raw")));
         if !out.exists() {
+            let t = Instant::now();
             let data =
                 fs::read(raw).map_err(|e| format!("RAW konnte nicht gelesen werden: {e}"))?;
+            diag::record("Datei lesen (RAW)", t);
+            let t = Instant::now();
             let (s, e) = find_largest_jpeg(&data)
                 .ok_or("In dieser RAW-Datei wurde keine Vorschau gefunden")?;
+            diag::record("Vorschau im RAW suchen", t);
+            let t = Instant::now();
             let img = image::load_from_memory_with_format(&data[s..e], ImageFormat::Jpeg)
                 .map_err(|e| format!("Bild konnte nicht gelesen werden: {e}"))?;
+            diag::record("Entpacken (volle Größe)", t);
             // dieselben Angaben, die `preview` liefern würde (Pfad und Drehung)
             let p = Preview {
                 src: out.to_string_lossy().to_string(),
@@ -268,7 +288,13 @@ fn load_for_analysis(
         }
     }
     let p = preview(cache, raw, main)?;
-    let img = image::open(&p.src).map_err(|e| format!("Bild konnte nicht gelesen werden: {e}"))?;
+    let t = Instant::now();
+    let data = fs::read(&p.src).map_err(|e| format!("Bild konnte nicht gelesen werden: {e}"))?;
+    diag::record("Datei lesen (JPG)", t);
+    let t = Instant::now();
+    let img = image::load_from_memory(&data)
+        .map_err(|e| format!("Bild konnte nicht gelesen werden: {e}"))?;
+    diag::record("Entpacken (volle Größe)", t);
     Ok((img, p))
 }
 
@@ -276,6 +302,12 @@ fn load_for_analysis(
 fn thumb_path(cache: &Path, raw: Option<&Path>, main: Option<&Path>) -> Result<PathBuf, String> {
     let key_src = raw.or(main).ok_or("Keine Datei")?;
     Ok(cache.join(format!("{}.jpg", cache_key(key_src, "thumb"))))
+}
+
+/// Wie `thumb_cached`, aber mit den Dateiinfos vom Einlesen (liest sie nicht noch einmal)
+pub fn thumb_cached_with(cache: &Path, key_src: &Path, meta: Option<FileMeta>) -> Option<String> {
+    let p = cache.join(format!("{}.jpg", cache_key_with(key_src, meta, "thumb")));
+    p.exists().then(|| p.to_string_lossy().to_string())
 }
 
 /// Pfad des Vorschaubilds, wenn es schon im Vorschau-Speicher liegt (erstellt nichts)
@@ -344,8 +376,12 @@ fn save_thumb(
 pub fn thumb(cache: &Path, raw: Option<&Path>, main: Option<&Path>) -> Result<String, String> {
     let out = thumb_path(cache, raw, main)?;
     if !out.exists() {
+        let t_all = Instant::now();
         let (img, p) = load_for_analysis(cache, raw, main)?;
+        let t = Instant::now();
         save_thumb(&img, &p, main, &out)?;
+        diag::record("Vorschaubild verkleinern + speichern", t);
+        diag::record("Vorschaubild erzeugen: gesamt", t_all);
     }
     Ok(out.to_string_lossy().to_string())
 }
@@ -501,15 +537,21 @@ pub fn sharpness(cache: &Path, raw: Option<&Path>, main: Option<&Path>) -> Resul
     {
         return Ok(v);
     }
+    let t_all = Instant::now();
     let (img, p) = load_for_analysis(cache, raw, main)?;
     // Das Bild ist ohnehin geladen: Vorschaubild für die Filmleiste gleich mit speichern,
     // dann ist es da, bevor man hinscrollt (Fehler hier sind egal – dann entsteht es später)
     if let Ok(t) = thumb_path(cache, raw, main) {
         if !t.exists() {
+            let s = Instant::now();
             let _ = save_thumb(&img, &p, main, &t);
+            diag::record("Vorschaubild verkleinern + speichern", s);
         }
     }
+    let t = Instant::now();
     let gray = img.thumbnail(1600, 1600).to_luma8();
+    diag::record("Schärfe: auf 1600 px verkleinern", t);
+    let t_rate = Instant::now();
     let (w, h) = (gray.width() as usize, gray.height() as usize);
     if w < 32 || h < 32 {
         return Ok(0.0);
@@ -541,7 +583,9 @@ pub fn sharpness(cache: &Path, raw: Option<&Path>, main: Option<&Path>) -> Resul
     tiles.sort_by(|a, b| b.partial_cmp(a).unwrap_or(std::cmp::Ordering::Equal));
     let top = (tiles.len() / 10).max(3);
     let v = (tiles[..top].iter().sum::<f64>() / top as f64).sqrt() as f32;
+    diag::record("Schärfe: berechnen", t_rate);
     let _ = fs::write(&out, format!("{v}"));
+    diag::record("Schärfe: gesamt je Bild", t_all);
     Ok(v)
 }
 
