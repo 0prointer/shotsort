@@ -96,6 +96,7 @@ export const api = {
   folderStamp: (path, subfolders, exclude = []) => invoke('folder_stamp', { path, subfolders, exclude }),
   scanNew: (path, subfolders, exclude, known) => invoke('scan_new', { path, subfolders, exclude, known }),
   createDirs: (paths) => invoke('create_dirs', { paths }),
+  missingDirs: (paths) => invoke('missing_dirs', { paths }),
   cacheInfo: () => invoke('cache_info'),
   clearCache: () => invoke('clear_cache'),
 };

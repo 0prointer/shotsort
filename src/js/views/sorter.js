@@ -57,6 +57,7 @@ export function mount(root) {
                 <span class="bb-sep" aria-hidden="true"></span>
                 <span class="bb-pos" id="bb-pos"></span>
                 <span class="bb-name" id="bb-name"></span><span class="bb-meta" id="bb-meta"></span>
+                <button class="bb-move hidden" id="bb-move"></button>
               </div>
               <div class="bb-r">
                 <span class="bb-status" id="slabel" aria-live="polite"></span>
@@ -666,7 +667,31 @@ export function mount(root) {
     if (it.bytes) parts.push(fmtBytes(it.bytes));
     if (it.taken) parts.push(fmtTaken(it.taken));
     m.textContent = parts.join(' · ');
+    renderMoveState(it);
   }
+
+  // Einsortiertes Bild: wird es verschoben (Original kommt beim Abschließen weg) oder nur kopiert?
+  // Ein Klick stellt für dieses Bild um.
+  function renderMoveState(it = cur()) {
+    const b = $('#bb-move');
+    if (!b) return;
+    const sorted = it && A.copiedPaths(it.id).length;
+    b.classList.toggle('hidden', !sorted);
+    if (!sorted) return;
+    const move = A.willMove(it.id);
+    b.classList.toggle('move', move);
+    b.innerHTML = `${move ? icons.moveMode : icons.copyMode}<span>${move ? 'wird verschoben' : 'kopiert'}</span>`;
+    b.title = move
+      ? 'Das Original wird beim Abschließen aus dem Quellordner entfernt. Klicken: Original behalten'
+      : 'Das Original bleibt im Quellordner. Klicken: Original beim Abschließen entfernen (verschieben)';
+  }
+  $('#bb-move').onclick = () => {
+    const it = cur();
+    if (!it || !A.copiedPaths(it.id).length) return;
+    const move = !A.willMove(it.id);
+    A.setMove(it.id, move);
+    toast(move ? 'Wird verschoben: Original kommt beim Abschließen weg' : 'Original bleibt im Quellordner', '#9A9A9A');
+  };
 
   /** Menü neben dem Knopf: links daneben in der Werkzeugspalte, sonst über dem Knopf (Leiste unten). */
   function placeMenu(menu, btn) {
@@ -769,7 +794,8 @@ export function mount(root) {
         b.type === 'error'
           ? `<div class="banner error" role="alert"><span style="color:var(--danger)">${icons.error}</span>
               <div class="txt"><b>${esc(b.title)}</b><span>${esc(b.text)}</span></div>
-              ${b.retry ? `<button class="btn danger sm" data-retry="${i}">Erneut versuchen</button>` : ''}
+              ${b.missing ? `<button class="btn danger sm" data-mkdir="${i}">Ordner anlegen</button>` : ''}
+              ${b.retry ? `<button class="btn ${b.missing ? 'ghost' : 'danger'} sm" data-retry="${i}">Erneut versuchen</button>` : ''}
               ${b.target ? `<button class="btn sm ghost" data-other="${i}">Anderen Ordner wählen</button>` : ''}
               <button class="icon-btn" data-close="${i}" aria-label="Meldung schließen">✕</button></div>`
           : `<div class="banner warn" role="status"><span style="color:var(--warn)">${icons.warn}</span><span class="grow">${esc(b.text)}</span>
@@ -779,6 +805,19 @@ export function mount(root) {
     $$('[data-close]', el).forEach((x) => (x.onclick = () => A.closeBanner(S.banners[x.dataset.close].id)));
     $$('[data-retry]', el).forEach((x) => (x.onclick = () => {
       const b = S.banners[x.dataset.retry];
+      A.closeBanner(b.id);
+      b.retry();
+    }));
+    $$('[data-mkdir]', el).forEach((x) => (x.onclick = async () => {
+      const b = S.banners[x.dataset.mkdir];
+      const m = ((await api.missingDirs([b.target.path]).catch(() => null)) || [])[0];
+      if (m && !m.creatable) return toast('Das Laufwerk ist nicht erreichbar – der Ordner lässt sich nicht anlegen', '#FFB454');
+      try {
+        if (m) await api.createDirs([b.target.path]);
+      } catch (err) {
+        return toast('Ordner konnte nicht angelegt werden: ' + err, '#FF99A4');
+      }
+      toast(`Ordner »${b.target.name}« angelegt`, b.target.color);
       A.closeBanner(b.id);
       b.retry();
     }));
@@ -894,9 +933,10 @@ export function mount(root) {
   // Markierungen nur anfassen, wenn sie sich geändert haben: Die Filmleiste hat oft über 1000 Kacheln,
   // und jedes Neuschreiben (bzw. Ausmessen) zwingt den Browser, sie neu aufzubauen
   function setDots(cell, id) {
-    const html = A.copiedPaths(id)
-      .map((p) => `<span style="background:${A.targetByPath(p)?.color || '#9A9A9A'}"></span>`)
-      .join('');
+    const paths = A.copiedPaths(id);
+    const html =
+      paths.map((p) => `<span style="background:${A.targetByPath(p)?.color || '#9A9A9A'}"></span>`).join('') +
+      (paths.length && A.willMove(id) ? `<i class="mv" title="wird verschoben">${icons.moveMode}</i>` : '');
     if (cell._dots === html) return;
     cell._dots = html;
     const dots = cell.querySelector('.dots');
@@ -2258,8 +2298,8 @@ export function mount(root) {
     b.classList.toggle('move', move);
     b.innerHTML = `${move ? icons.moveMode : icons.copyMode}${move ? 'Verschieben' : 'Kopieren'}`;
     b.title = move
-      ? 'Verschieben: Einsortierte Originale werden beim Abschließen aus dem Quellordner entfernt. Klicken für Kopieren.'
-      : 'Kopieren: Originale bleiben im Quellordner. Klicken für Verschieben.';
+      ? 'Verschieben: Was du ab jetzt einsortierst, wird beim Abschließen aus dem Quellordner entfernt. Klicken für Kopieren.'
+      : 'Kopieren: Was du ab jetzt einsortierst, bleibt auch im Quellordner. Klicken für Verschieben.';
     b.setAttribute('aria-label', b.title);
   }
   $('#b-mode').onclick = () => {
@@ -2270,8 +2310,8 @@ export function mount(root) {
     renderMode();
     toast(
       sess.mode === 'move'
-        ? 'Verschieben: Einsortierte Originale werden beim Abschließen entfernt'
-        : 'Kopieren: Originale bleiben im Quellordner',
+        ? 'Ab jetzt verschieben: Originale werden beim Abschließen entfernt'
+        : 'Ab jetzt kopieren: Originale bleiben im Quellordner',
       '#9A9A9A'
     );
   };

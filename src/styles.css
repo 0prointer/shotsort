@@ -902,3 +902,17 @@ body.bare.bare-show .sorter .top-stack .badges { margin-right: calc(var(--side-w
 .move-card { display: flex; flex-direction: column; gap: 10px; }
 .move-card .row { gap: 10px; }
 .move-card ul { margin: 0; padding-left: 18px; color: var(--text2); }
+
+/* Verschoben (Original kommt beim Abschließen weg): kleiner Pfeil bei den Punkten */
+.dots .mv { display: inline-flex; color: var(--warn); margin-left: 1px; }
+.dots .mv svg { width: 11px; height: 11px; stroke-width: 2.2; }
+.gcell .dots .mv svg { width: 13px; height: 13px; }
+/* … und in der Leiste unten neben dem Dateinamen, Klick stellt für dieses Bild um */
+.bb-move {
+  display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 2px 8px; margin-left: 6px;
+  border: 1px solid var(--border); border-radius: var(--r-full); background: transparent; color: var(--muted);
+  font: inherit; font-size: 12px; cursor: pointer;
+}
+.bb-move:hover { color: var(--text); border-color: var(--border2); }
+.bb-move svg { width: 13px; height: 13px; }
+.bb-move.move { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }

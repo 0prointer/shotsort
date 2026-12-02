@@ -310,8 +310,14 @@ export function mount(root) {
     for (const t of draft.targets) {
       if (free.has(t.path)) continue;
       free.set(t.path, '…');
-      api.checkDir(t.path).then((d) => {
-        free.set(t.path, d.exists ? `${fmtBytes(d.free)} frei` : 'nicht erreichbar');
+      api.checkDir(t.path).then(async (d) => {
+        let txt = d.exists ? `${fmtBytes(d.free)} frei` : 'nicht erreichbar';
+        if (!d.exists) {
+          // gelöscht, aber Laufwerk da: wird beim Start neu angelegt
+          const m = (await api.missingDirs([t.path]).catch(() => null)) || [];
+          if (m[0]?.creatable) txt = 'fehlt – wird beim Start neu angelegt';
+        }
+        free.set(t.path, txt);
         renderTargets();
       });
     }
@@ -398,6 +404,25 @@ export function mount(root) {
 
   async function start() {
     if (!canStart()) return;
+    // Zielordner, die es nicht mehr gibt (z. B. im Explorer gelöscht), neu anlegen – aber nur, wenn
+    // ihr Laufwerk da ist
+    try {
+      // Prüfung schlägt fehl (z. B. älterer Rust-Teil)? Dann wie bisher einfach starten
+      const all = (await api.missingDirs(draft.targets.map((t) => t.path)).catch(() => null)) || [];
+      const missing = all.filter((m) => m.creatable);
+      if (missing.length) {
+        const names = missing.map((m) => `»${folderName(m.path)}«`).join(', ');
+        const yes = await confirmDialog({
+          title: 'Zielordner neu anlegen?',
+          text: `${missing.length === 1 ? 'Den Zielordner' : 'Die Zielordner'} ${names} gibt es nicht mehr. ${missing.length === 1 ? 'Er wird' : 'Sie werden'} wieder angelegt, damit du hineinsortieren kannst.`,
+          ok: 'Anlegen und starten',
+        });
+        if (!yes) return;
+        await api.createDirs(missing.map((m) => m.path));
+      }
+    } catch (err) {
+      return toast(`Zielordner konnten nicht angelegt werden: ${err}`, '#FF99A4');
+    }
     const sess = (await loadSession(draft.source)) || newSession(draft.source);
     if (sess.done) Object.assign(sess, { done: false, index: 0 });
     sess.targets = draft.targets.map((t) => ({ ...t }));

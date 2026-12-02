@@ -122,6 +122,8 @@ function targetError(target, message, it) {
     text: `${message} (Zielordner »${target.name}«: ${target.path})`,
     retry: () => copyTo(it, target),
     target,
+    // Ordner gelöscht? Dann bietet die Meldung an, ihn wieder anzulegen
+    missing: String(message).startsWith('Zielordner nicht erreichbar'),
   });
 }
 
@@ -150,7 +152,28 @@ export async function checkSpace(target) {
 
 // ------------------------------------------------------------------ Kopieren
 
-async function copyToNow(it, target, { quiet = false } = {}) {
+// ------------------------------------------------------------------ Verschieben (pro Bild)
+// Jede Einsortierung merkt sich, ob dabei „Verschieben“ eingestellt war (rec.move). Beim Abschließen
+// wird das Original entfernt, sobald mindestens eine Einsortierung so markiert ist.
+
+/** Wird das Original dieses Bildes beim Abschließen aus dem Quellordner entfernt? */
+export function willMove(id) {
+  const c = S.session?.copied?.[id];
+  return !!c && copiedPaths(id).some((p) => c[p]?.move);
+}
+
+/** Original behalten bzw. beim Abschließen entfernen – für alle Einsortierungen des Bildes. */
+export function setMove(id, move) {
+  const c = S.session?.copied?.[id];
+  if (!c) return;
+  for (const p of copiedPaths(id)) c[p].move = move;
+  save();
+  changed();
+}
+
+let multiHintShown = false;
+
+async function copyToNow(it, target, { quiet = false, move = null } = {}) {
   if (S.session.copied[it.id]?.[target.path]) {
     toast(`Liegt schon in »${target.name}«`, '#FFB454');
     return false;
@@ -168,14 +191,26 @@ async function copyToNow(it, target, { quiet = false } = {}) {
     changed();
     return false;
   }
-  const rec = { stem: res.stem, files: res.files, renamed: res.renamed, own: res.status === 'copied' };
+  const rec = {
+    stem: res.stem,
+    files: res.files,
+    renamed: res.renamed,
+    own: res.status === 'copied',
+    // im Verschieben-Modus einsortiert (bzw. beim Rückgängigmachen wie vorher)
+    move: move ?? S.session.mode === 'move',
+  };
   (S.session.copied[it.id] ||= {})[target.path] = rec;
   S.undo.push({ type: 'copy', id: it.id, path: target.path, rec });
   save();
   if (!quiet) {
+    const multi = rec.move && copiedPaths(it.id).length > 1;
     if (res.status === 'already') toast(`${target.name}: lag schon dort`, target.color);
     else if (res.renamed) toast(`✓ ${target.name} · Name war belegt → ${res.stem}`, target.color);
-    else toast(`✓ ${target.name} · ${exts(res.files)}`, target.color);
+    else if (multi && !multiHintShown) {
+      // einmal pro Sitzung erklären, was „in mehrere Ordner verschieben“ bedeutet
+      multiHintShown = true;
+      toast(`✓ ${target.name} · Das Bild liegt dann in ${copiedPaths(it.id).length} Ordnern, das Original wird beim Abschließen entfernt`, target.color);
+    } else toast(`✓ ${target.name} · ${exts(res.files)}`, target.color);
   }
   checkSpace(target);
   changed();
@@ -194,7 +229,7 @@ async function removeFromNow(it, path) {
     return;
   }
   delete S.session.copied[it.id][path];
-  S.undo.push({ type: 'remove', id: it.id, path });
+  S.undo.push({ type: 'remove', id: it.id, path, move: !!rec.move });
   save();
   toast(`Aus »${t ? t.name : folderName(path)}« entfernt (Papierkorb)`, '#9A9A9A');
   changed();
@@ -337,7 +372,7 @@ async function undoNow() {
     } else if (a.type === 'remove') {
       const t = targetByPath(a.path);
       if (!t) toast('Dieser Zielordner ist nicht mehr eingerichtet', '#FFB454');
-      else if (await copyToNow(it, t, { quiet: true })) {
+      else if (await copyToNow(it, t, { quiet: true, move: a.move ?? null })) {
         S.undo.pop(); // der neue Kopier-Eintrag soll nicht selbst rückgängig gemacht werden
         toast(`Wieder in »${t.name}«`, t.color);
       }

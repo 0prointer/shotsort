@@ -501,6 +501,12 @@ async fn remove_files(paths: Vec<String>) -> Result<(), String> {
     .await
 }
 
+/// Fehlende Zielordner: gibt es sie nicht (mehr), und lassen sie sich wieder anlegen?
+#[tauri::command]
+async fn missing_dirs(paths: Vec<String>) -> Result<Vec<files::MissingDir>, String> {
+    blocking(move || Ok(files::missing_dirs(&paths))).await
+}
+
 /// Verschieben: Liegen alle Originale als unveränderte Kopie in einem Zielordner?
 #[tauri::command]
 async fn move_check(items: Vec<files::MoveItem>) -> Result<Vec<files::MoveVerdict>, String> {
@@ -728,6 +734,7 @@ pub fn run() {
             remove_files,
             trash_files,
             move_check,
+            missing_dirs,
             has_trash,
             remove_originals,
             stage_delete,

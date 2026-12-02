@@ -8,7 +8,8 @@ anlegen – genau die Nummer aus `src-tauri/Cargo.toml`, ohne „v“.
 
 ### Neu
 
-- **Verschieben statt Kopieren:** Auf dem Startbildschirm wählst du jetzt zwischen *Kopieren* (Originale bleiben im Quellordner) und *Verschieben*. Beim Verschieben sortierst du wie gewohnt; erst beim Abschließen entfernt ShotSort die einsortierten Originale aus dem Quellordner – und nur die, deren Kopie nachweislich unverändert in einem Zielordner liegt. Sie kommen in den Papierkorb; auf Speicherkarten, USB-Sticks und Netzlaufwerken (dort gibt es keinen) weist ShotSort deutlich darauf hin, dass endgültig gelöscht wird. Während der Sitzung lässt sich unten in der Leiste jederzeit umstellen, und beim Abschließen kann man sich noch für „Originale behalten“ entscheiden.
+- **Verschieben statt Kopieren:** Auf dem Startbildschirm wählst du jetzt zwischen *Kopieren* (Originale bleiben im Quellordner) und *Verschieben*. Die Wahl gilt pro Bild: Unten in der Leiste stellst du jederzeit um, und was du ab dann einsortierst, wird verschoben bzw. kopiert. Verschobene Bilder tragen in der Filmleiste einen kleinen Pfeil; neben dem Dateinamen steht „wird verschoben“ bzw. „kopiert“ – ein Klick darauf stellt das einzelne Bild um. Erst beim Abschließen entfernt ShotSort die Originale der verschobenen Bilder aus dem Quellordner, nach Rückfrage und nur, wenn jede Datei nachweislich unverändert in einem Zielordner liegt. Sie kommen in den Papierkorb; auf Speicherkarten, USB-Sticks und Netzlaufwerken (dort gibt es keinen) weist ShotSort deutlich darauf hin, dass endgültig gelöscht wird.
+- **Gelöschte Zielordner werden wieder angelegt:** Gibt es einen Zielordner nicht mehr (z. B. im Explorer gelöscht), bietet ShotSort beim Start an, ihn neu anzulegen; die Fehlermeldung beim Einsortieren hat dafür den Knopf „Ordner anlegen“. Fehlt das ganze Laufwerk, legt ShotSort bewusst nichts an.
 
 ### Behoben
 

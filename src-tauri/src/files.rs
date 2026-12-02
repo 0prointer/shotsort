@@ -131,6 +131,59 @@ pub fn store_path(dir: &Path, name: &str) -> Result<PathBuf, String> {
 // ------------------------------------------------------------------ Schnellstart
 
 /// Ordner anlegen (auch mehrere Ebenen). Vorhandene Ordner bleiben unverändert.
+#[derive(Serialize)]
+pub struct MissingDir {
+    pub path: String,
+    /// Lässt sich der Ordner neu anlegen? Nein, wenn das Laufwerk selbst fehlt (abgezogener
+    /// USB-Stick, Netzlaufwerk nicht verbunden) – sonst landeten Bilder womöglich am falschen Ort.
+    pub creatable: bool,
+}
+
+/// Welche dieser Ordner gibt es nicht (mehr), und lassen sie sich wieder anlegen?
+pub fn missing_dirs(paths: &[String]) -> Vec<MissingDir> {
+    paths
+        .iter()
+        .filter(|p| !Path::new(p).is_dir())
+        .map(|p| MissingDir {
+            path: p.clone(),
+            creatable: can_create(Path::new(p)),
+        })
+        .collect()
+}
+
+fn can_create(p: &Path) -> bool {
+    // nächster vorhandener übergeordneter Ordner
+    let Some(base) = p.ancestors().skip(1).find(|a| a.is_dir()) else {
+        return false;
+    };
+    #[cfg(windows)]
+    {
+        // Das Laufwerk (z. B. D:\) bzw. die Netzwerkfreigabe muss erreichbar sein
+        let _ = base;
+        let root: PathBuf = p
+            .components()
+            .take_while(|c| {
+                matches!(
+                    c,
+                    std::path::Component::Prefix(_) | std::path::Component::RootDir
+                )
+            })
+            .collect();
+        !root.as_os_str().is_empty() && root.is_dir()
+    }
+    #[cfg(not(windows))]
+    {
+        // Unter Linux/macOS hängen Laufwerke in Sammelordnern; fehlt das Laufwerk, existiert nur
+        // noch der Sammelordner – dort nichts anlegen
+        let s = base.to_string_lossy();
+        let mounts = ["/", "/media", "/mnt", "/run/media", "/Volumes"];
+        let under_mount_root = ["/media/", "/run/media/"].iter().any(|m| {
+            s.starts_with(m) && s[m.len()..].split('/').filter(|x| !x.is_empty()).count() <= 1
+        });
+        !mounts.contains(&s.as_ref()) && !under_mount_root
+    }
+}
+
 pub fn create_dirs(paths: &[String]) -> Result<(), String> {
     for p in paths {
         fs::create_dir_all(p).map_err(|e| format!("{p}: {}", io_msg(&e)))?;

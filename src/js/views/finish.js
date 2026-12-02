@@ -19,6 +19,8 @@ export function mount(root) {
   A.flushDeleted().then(() => saveSession(sess));
 
   const movedOut = Object.keys(sess.movedOut || {}).length;
+  // im Verschieben-Modus einsortiert: deren Originale werden auf Wunsch entfernt
+  const pendingMove = S.items.some((x) => !A.isDeleted(x.id) && A.willMove(x.id));
   const stats = sess.targets.map((t) => {
     const entries = Object.entries(sess.copied).filter(([, c]) => c[t.path]);
     // „Nochmal durchsehen“ geht nur mit Bildern, deren Original noch da ist
@@ -61,7 +63,7 @@ export function mount(root) {
           <span>${fmtInt(copiedItems + movedOut)} ${copiedItems + movedOut === 1 ? 'Bild' : 'Bilder'} einsortiert</span>
           ${deleted ? `<span>${fmtInt(deleted)} gelöscht (im Papierkorb)</span>` : ''}
           ${S.videos ? `<span>${fmtInt(S.videos)} ${S.videos === 1 ? 'Video' : 'Videos'} übersprungen</span>` : ''}
-          <span>${movedOut ? `${fmtInt(movedOut)} ${movedOut === 1 ? 'Original' : 'Originale'} aus dem Quellordner entfernt` : sess.mode === 'move' ? 'Originale noch im Quellordner' : 'Originale unverändert'}</span>
+          <span>${movedOut ? `${fmtInt(movedOut)} ${movedOut === 1 ? 'Original' : 'Originale'} aus dem Quellordner entfernt` : pendingMove ? 'Originale noch im Quellordner' : 'Originale unverändert'}</span>
         </div>
         <div class="row wrap">
           <button class="btn primary lg" id="new">Neue Sitzung</button>
@@ -82,14 +84,14 @@ export function mount(root) {
   const unbindFs = bindFullscreenButton($('#fsbtn'), icons);
   $('#back').onclick = () => (alive.length ? toSorter('all', () => sess.index) : null);
   if ($('#cont')) $('#cont').onclick = () => toSorter('all', () => sess.index);
-  if (sess.mode === 'move') renderMove();
+  if (pendingMove) renderMove();
 
   // ---------------------------------------------------------------- Verschieben
 
-  /** Einsortierte Bilder (mindestens in einem Zielordner) mit ihren Originalen und Kopien. */
+  /** Im Verschieben-Modus einsortierte Bilder mit ihren Originalen und allen Kopien. */
   function moveCandidates() {
     return S.items
-      .filter((x) => !A.isDeleted(x.id) && A.copiedPaths(x.id).length)
+      .filter((x) => !A.isDeleted(x.id) && A.willMove(x.id))
       .map((x) => ({
         id: x.id,
         originals: x.files,
@@ -113,12 +115,12 @@ export function mount(root) {
     const ok = verdicts.filter((v) => v.ok);
     const bad = verdicts.filter((v) => !v.ok);
     const bytes = ok.reduce((n, v) => n + v.bytes, 0);
-    const unsorted = alive.length - verdicts.length;
+    const sorted = alive.filter((x) => A.copiedPaths(x.id).length);
+    const copiedOnly = sorted.length - verdicts.length; // nur kopiert: bleiben
+    const unsorted = alive.length - sorted.length;
+    const multi = verdicts.filter((v) => v.ok && A.copiedPaths(v.id).length > 1).length;
     if (!ok.length && !bad.length) {
-      // schon alles entfernt (steht unten in der Zusammenfassung) – oder noch nichts einsortiert
-      el.innerHTML = movedOut
-        ? ''
-        : `<div class="card pad move-card"><b>Verschieben</b><span class="muted small">Es ist noch kein Bild einsortiert – im Quellordner wird nichts entfernt.</span></div>`;
+      el.innerHTML = '';
       return;
     }
     const example = bad[0]?.missing?.[0];
@@ -126,18 +128,20 @@ export function mount(root) {
       <div class="card pad move-card">
         <div class="row">${icons.moveMode}<b class="grow">Verschieben: Originale aus dem Quellordner entfernen</b></div>
         <ul class="small">
-          ${ok.length ? `<li><b>${fmtInt(ok.length)}</b> ${ok.length === 1 ? 'einsortiertes Original' : 'einsortierte Originale'} (${fmtBytes(bytes)}) ${ok.length === 1 ? (trash ? 'kommt in den Papierkorb' : 'wird endgültig gelöscht') : trash ? 'kommen in den Papierkorb' : 'werden endgültig gelöscht'}</li>` : ''}
-          ${unsorted > 0 ? `<li>${fmtInt(unsorted)} nicht einsortierte ${unsorted === 1 ? 'Bild bleibt' : 'Bilder bleiben'} im Quellordner</li>` : ''}
+          ${ok.length ? `<li><b>${fmtInt(ok.length)}</b> ${ok.length === 1 ? 'verschobenes Original' : 'verschobene Originale'} (${fmtBytes(bytes)}) ${ok.length === 1 ? (trash ? 'kommt in den Papierkorb' : 'wird endgültig gelöscht') : trash ? 'kommen in den Papierkorb' : 'werden endgültig gelöscht'}${!multi ? '' : ok.length === 1 ? ' – das Bild liegt in mehreren Zielordnern' : multi === ok.length ? ' – alle liegen in mehreren Zielordnern' : ` – ${fmtInt(multi)} davon ${multi === 1 ? 'liegt' : 'liegen'} in mehreren Zielordnern`}</li>` : ''}
+          ${copiedOnly > 0 ? `<li>${fmtInt(copiedOnly)} ${copiedOnly === 1 ? 'kopiertes Bild bleibt' : 'kopierte Bilder bleiben'} auch im Quellordner</li>` : ''}
+          ${unsorted > 0 ? `<li>${fmtInt(unsorted)} ${unsorted === 1 ? 'nicht einsortiertes Bild bleibt' : 'nicht einsortierte Bilder bleiben'} im Quellordner</li>` : ''}
           ${bad.length ? `<li>${fmtInt(bad.length)} ${bad.length === 1 ? 'Original bleibt' : 'Originale bleiben'}, weil die Kopie fehlt, verändert ist oder nur bearbeitet kopiert wurde${example ? ` (z. B. ${esc(example)})` : ''}</li>` : ''}
         </ul>
         ${!trash && ok.length ? `<span class="mode-warn small">${icons.warn}<span>Der Quellordner liegt auf einer Speicherkarte, einem USB-Stick oder Netzlaufwerk. Dort gibt es keinen Papierkorb – das Entfernen lässt sich nicht rückgängig machen.</span></span>` : ''}
         <div class="row wrap">
           ${ok.length ? `<button class="btn danger" id="mv-go">${trash ? 'Originale in den Papierkorb' : 'Originale endgültig löschen'}</button>` : ''}
-          <button class="btn ghost" id="mv-keep" title="Doch kopieren: alle Originale bleiben im Quellordner">Originale behalten</button>
+          <button class="btn ghost" id="mv-keep" title="Doch nur kopieren: alle Originale bleiben im Quellordner">Originale behalten</button>
         </div>
       </div>`;
     $('#mv-keep').onclick = () => {
-      sess.mode = 'copy';
+      // aus „verschoben“ wird „kopiert“ – für alle Bilder dieser Sitzung
+      for (const x of S.items) if (A.willMove(x.id)) A.setMove(x.id, false);
       saveSession(sess);
       toast('Originale bleiben im Quellordner', '#9A9A9A');
       go('finish');
