@@ -13,6 +13,7 @@ anlegen – genau die Nummer aus `src-tauri/Cargo.toml`, ohne „v“.
 
 ### Behoben
 
+- **macOS: Papierkorb ohne Rückfrage zur Finder-Steuerung:** Gelöschte Bilder und verschobene Originale landen jetzt über die Systemfunktion im Papierkorb. Bisher fragte macOS, ob ShotSort den Finder steuern darf – wer das ablehnte, konnte danach gar nichts mehr in den Papierkorb legen. Schlägt das Entfernen doch einmal fehl, nennt ShotSort jetzt den Grund.
 - **Farben fehlten in der installierten App:** Die Farben der Zielordner, die Kopier-Punkte in der Filmleiste und das Ordner-Symbol oben links wurden seit 1.2.0 in der installierten Version nicht angezeigt (nur grau bzw. gar nicht). Ursache war eine Sicherheitseinstellung beim Bauen der App, die Farbangaben direkt im Seitenaufbau blockierte.
 - **Gespeicherte Sitzungen bleiben erhalten:** Beim Öffnen von *Einstellungen → Speicher* konnte eine Sitzung gelöscht werden, wenn ihre Datei gerade nicht lesbar war (z. B. kurz gesperrt durch einen Virenscanner oder ein Sync-Programm). Jetzt werden nur noch eindeutig leere Reste älterer Versionen entfernt.
 - **Abbrechen beim Einlesen beendet das Einlesen wirklich:** Bisher lief es im Hintergrund weiter und bremste z. B. ein gleich danach gestartetes Shooting. Ein neues Einlesen beendet außerdem automatisch ein noch laufendes altes.

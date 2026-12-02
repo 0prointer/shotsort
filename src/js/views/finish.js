@@ -205,12 +205,18 @@ export function mount(root) {
     sess.total = S.items.length;
     sess.index = Math.min(sess.index, Math.max(0, S.items.length - 1));
     await saveSession(sess);
-    toast(
-      failed.size
-        ? `${fmtInt(gone.size)} Originale entfernt, ${fmtInt(failed.size)} Dateien ließen sich nicht entfernen`
-        : `✓ ${fmtInt(gone.size)} ${gone.size === 1 ? 'Original' : 'Originale'} ${trash ? 'im Papierkorb' : 'gelöscht'}`,
-      failed.size ? '#FFB454' : '#6CCB5F'
-    );
+    if (failed.size) {
+      // nicht nur kurz einblenden: Der Nutzer soll lesen können, was passiert ist und warum
+      await confirmDialog({
+        title: gone.size ? 'Nicht alle Originale entfernt' : 'Originale nicht entfernt',
+        text:
+          `${fmtInt(gone.size)} ${gone.size === 1 ? 'Original wurde' : 'Originale wurden'} entfernt, ` +
+          `${fmtInt(failed.size)} ${failed.size === 1 ? 'Datei ließ' : 'Dateien ließen'} sich nicht entfernen und ${failed.size === 1 ? 'bleibt' : 'bleiben'} im Quellordner.` +
+          (res.error ? `\n\nGrund: ${res.error}` : ''),
+        ok: 'OK',
+        cancel: null,
+      });
+    } else toast(`✓ ${fmtInt(gone.size)} ${gone.size === 1 ? 'Original' : 'Originale'} ${trash ? 'im Papierkorb' : 'gelöscht'}`, '#6CCB5F');
     go('finish');
   }
   // „Weiter durchsehen“: genau die noch ungesehenen Bilder als Filter öffnen

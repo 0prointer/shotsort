@@ -78,7 +78,23 @@ pub fn trash_files(paths: &[String]) -> Result<(), String> {
     if existing.is_empty() {
         return Ok(());
     }
-    trash::delete_all(existing).map_err(|e| format!("Papierkorb nicht erreichbar: {e}"))
+    trash_context()
+        .delete_all(existing)
+        .map_err(|e| format!("Papierkorb nicht erreichbar: {e}"))
+}
+
+/// Unter macOS über die Systemfunktion des Dateimanagers (NSFileManager) in den Papierkorb –
+/// die Voreinstellung der Bibliothek lässt dafür den Finder per AppleScript fernsteuern. Das löst
+/// die Rückfrage „… möchte den Finder steuern“ aus, und wer sie ablehnt, kann nie mehr löschen.
+fn trash_context() -> trash::TrashContext {
+    #[allow(unused_mut)]
+    let mut ctx = trash::TrashContext::default();
+    #[cfg(target_os = "macos")]
+    {
+        use trash::macos::{DeleteMethod, TrashContextExtMacos};
+        ctx.set_delete_method(DeleteMethod::NsFileManager);
+    }
+    ctx
 }
 
 /// Von uns angelegte Kopien direkt entfernen (für "Rückgängig" direkt nach dem Kopieren).
@@ -389,6 +405,8 @@ pub fn has_trash(path: &str) -> bool {
 pub struct RemoveResult {
     pub removed: usize,
     pub failed: Vec<String>,
+    /// erste Fehlermeldung, damit der Nutzer erfährt, warum
+    pub error: Option<String>,
 }
 
 /// Originale entfernen: in den Papierkorb oder – wo es keinen gibt und der Nutzer zugestimmt hat –
@@ -396,12 +414,16 @@ pub struct RemoveResult {
 pub fn remove_originals(paths: &[String], permanent: bool) -> RemoveResult {
     let mut removed = 0;
     let mut failed = vec![];
+    let mut error = None;
     if permanent {
         for p in paths {
             match fs::remove_file(p) {
                 Ok(()) => removed += 1,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                Err(_) => failed.push(p.clone()),
+                Err(e) => {
+                    error.get_or_insert(e.to_string());
+                    failed.push(p.clone());
+                }
             }
         }
     } else {
@@ -414,12 +436,20 @@ pub fn remove_originals(paths: &[String], permanent: bool) -> RemoveResult {
                     for p in chunk {
                         match trash_files(std::slice::from_ref(p)) {
                             Ok(()) if !Path::new(p).exists() => removed += 1,
-                            _ => failed.push(p.clone()),
+                            Ok(()) => failed.push(p.clone()),
+                            Err(e) => {
+                                error.get_or_insert(e);
+                                failed.push(p.clone());
+                            }
                         }
                     }
                 }
             }
         }
     }
-    RemoveResult { removed, failed }
+    RemoveResult {
+        removed,
+        failed,
+        error,
+    }
 }

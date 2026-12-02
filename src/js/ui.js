@@ -98,10 +98,10 @@ export function confirmDialog({ title, text, ok = 'OK', cancel = 'Abbrechen', da
       <div class="modal-back">
         <div class="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}">
           <h2>${esc(title)}</h2>
-          <p>${esc(text)}</p>
+          <p style="white-space:pre-line">${esc(text)}</p>
           ${checkbox ? `<label class="row small"><input type="checkbox" id="dlg-check"> ${esc(checkbox)}</label>` : ''}
           <div class="actions">
-            <button class="btn" data-a="no">${esc(cancel)}</button>
+            ${cancel ? `<button class="btn" data-a="no">${esc(cancel)}</button>` : ''}
             <button class="btn ${danger ? 'danger' : 'primary'}" data-a="yes">${esc(ok)}</button>
           </div>
         </div>
@@ -118,9 +118,10 @@ export function confirmDialog({ title, text, ok = 'OK', cancel = 'Abbrechen', da
     };
     document.addEventListener('keydown', onKey, true);
     overlay().querySelector('[data-a="yes"]').onclick = () => done(true);
-    overlay().querySelector('[data-a="no"]').onclick = () => done(false);
+    const no = overlay().querySelector('[data-a="no"]');
+    if (no) no.onclick = () => done(false);
     overlay().querySelector('.modal-back').onclick = (e) => { if (e.target === e.currentTarget) done(false); };
-    overlay().querySelector(safe ? '[data-a="no"]' : '[data-a="yes"]').focus();
+    overlay().querySelector(safe && no ? '[data-a="no"]' : '[data-a="yes"]').focus();
   });
 }
 
