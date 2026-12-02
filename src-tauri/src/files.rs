@@ -217,3 +217,156 @@ pub fn store_list(dir: &Path, prefix: &str) -> Vec<StoreFile> {
     }
     out
 }
+
+// ---------------------------------------------------------------------------
+// Verschieben: Originale erst entfernen, wenn ihre Kopien nachweislich da sind
+// ---------------------------------------------------------------------------
+
+/// Ein Bild mit seinen Originaldateien und allen Kopien, die ShotSort davon angelegt hat
+#[derive(serde::Deserialize)]
+pub struct MoveItem {
+    pub id: String,
+    pub originals: Vec<String>,
+    pub copies: Vec<String>,
+}
+
+#[derive(Serialize)]
+pub struct MoveVerdict {
+    pub id: String,
+    /// Jede Originaldatei hat eine gleich große Kopie mit derselben Dateiendung
+    pub ok: bool,
+    /// Größe der Originale (für die Anzeige)
+    pub bytes: u64,
+    /// Originaldateien ohne passende Kopie (nur Dateinamen)
+    pub missing: Vec<String>,
+}
+
+/// Prüft je Bild, ob jede Originaldatei (RAW, JPG, XMP …) als unveränderte Kopie in einem Zielordner
+/// liegt: gleiche Dateiendung und gleiche Größe. Beim Kopieren hat ShotSort jede Kopie schon Byte
+/// für Byte verglichen – hier geht es darum, ob sie noch da und unverändert ist. Ein nur bearbeitet
+/// kopiertes Bild (z. B. zugeschnittenes JPG) zählt nicht: Sein Original wäre sonst verloren.
+pub fn move_check(items: &[MoveItem]) -> Vec<MoveVerdict> {
+    let ext = |p: &Path| {
+        p.extension()
+            .map(|e| e.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    };
+    let len = |p: &Path| {
+        fs::metadata(p)
+            .ok()
+            .filter(|m| m.is_file())
+            .map(|m| m.len())
+    };
+    items
+        .iter()
+        .map(|it| {
+            // Sicherheitsnetz: Eine „Kopie“, die in Wahrheit die Originaldatei selbst ist (gleicher Pfad,
+            // auch anders geschrieben), zählt nie – sonst würde das einzige Exemplar gelöscht
+            let real = |p: &str| fs::canonicalize(p).ok();
+            let originals: Vec<Option<PathBuf>> = it.originals.iter().map(|o| real(o)).collect();
+            let copies: Vec<(String, Option<u64>)> = it
+                .copies
+                .iter()
+                .filter(|c| {
+                    let r = real(c);
+                    r.is_none() || !originals.contains(&r)
+                })
+                .map(|c| (ext(Path::new(c)), len(Path::new(c))))
+                .collect();
+            let mut bytes = 0;
+            let mut missing = vec![];
+            for o in &it.originals {
+                let p = Path::new(o);
+                let Some(size) = len(p) else {
+                    // Original gibt es nicht mehr – darf auf keinen Fall als „entfernbar“ gelten,
+                    // wenn wir es nicht prüfen konnten
+                    missing.push(file_name(p));
+                    continue;
+                };
+                bytes += size;
+                let e = ext(p);
+                if !copies.iter().any(|(ce, cl)| *ce == e && *cl == Some(size)) {
+                    missing.push(file_name(p));
+                }
+            }
+            MoveVerdict {
+                id: it.id.clone(),
+                ok: missing.is_empty() && !it.originals.is_empty(),
+                bytes,
+                missing,
+            }
+        })
+        .collect()
+}
+
+fn file_name(p: &Path) -> String {
+    p.file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default()
+}
+
+/// Hat das Laufwerk des Ordners einen Papierkorb? Speicherkarten, USB-Sticks und Netzlaufwerke
+/// haben unter Windows keinen – dort wäre Löschen endgültig.
+pub fn has_trash(path: &str) -> bool {
+    #[cfg(windows)]
+    {
+        if path.starts_with(r"\\") {
+            return false; // Netzwerkpfad
+        }
+        let Some(drive) = path.get(..2).filter(|d| d.ends_with(':')) else {
+            return false;
+        };
+        let root: Vec<u16> = format!("{drive}\\")
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        // 3 = DRIVE_FIXED (feste Platte, auch externe USB-Festplatten); 2 = Wechseldatenträger,
+        // 4 = Netzlaufwerk, 5 = CD/DVD, 6 = RAM-Disk
+        let kind = unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(root.as_ptr()) };
+        kind == 3
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        true
+    }
+}
+
+#[derive(Serialize)]
+pub struct RemoveResult {
+    pub removed: usize,
+    pub failed: Vec<String>,
+}
+
+/// Originale entfernen: in den Papierkorb oder – wo es keinen gibt und der Nutzer zugestimmt hat –
+/// endgültig.
+pub fn remove_originals(paths: &[String], permanent: bool) -> RemoveResult {
+    let mut removed = 0;
+    let mut failed = vec![];
+    if permanent {
+        for p in paths {
+            match fs::remove_file(p) {
+                Ok(()) => removed += 1,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => failed.push(p.clone()),
+            }
+        }
+    } else {
+        // in kleinen Gruppen, damit ein Fehler nicht alles aufhält
+        for chunk in paths.chunks(50) {
+            let list: Vec<String> = chunk.to_vec();
+            match trash_files(&list) {
+                Ok(()) => removed += list.iter().filter(|p| !Path::new(p).exists()).count(),
+                Err(_) => {
+                    for p in chunk {
+                        match trash_files(std::slice::from_ref(p)) {
+                            Ok(()) if !Path::new(p).exists() => removed += 1,
+                            _ => failed.push(p.clone()),
+                        }
+                    }
+                }
+            }
+        }
+    }
+    RemoveResult { removed, failed }
+}

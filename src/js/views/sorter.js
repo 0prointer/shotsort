@@ -61,6 +61,7 @@ export function mount(root) {
               <div class="bb-r">
                 <span class="bb-status" id="slabel" aria-live="polite"></span>
                 <span class="bg-work hidden" id="bg-work"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="6" class="bg-track"/><circle cx="8" cy="8" r="6" class="bg-fill" id="bg-fill"/></svg><span id="bg-txt"></span></span>
+                <button class="pill mode-pill" id="b-mode"></button>
                 <button class="pill live-pill" id="b-live"></button>
                 <span class="pill-hint hidden" id="cmphint"></span><button class="pill hidden" id="serinfo"></button>
                 <div class="pill-group hidden" id="selinfo"><button class="pill" id="sel-go"></button><button class="pill pill-x" id="sel-x" aria-label="Auswahl aufheben" title="Auswahl aufheben">✕</button></div>
@@ -2248,6 +2249,33 @@ export function mount(root) {
   };
   renderLive();
   startLive(onNewItems);
+
+  // Kopieren oder verschieben – jederzeit umstellbar, entfernt wird erst beim Abschließen
+  function renderMode() {
+    const b = $('#b-mode');
+    if (!b) return;
+    const move = sess.mode === 'move';
+    b.classList.toggle('move', move);
+    b.innerHTML = `${move ? icons.moveMode : icons.copyMode}${move ? 'Verschieben' : 'Kopieren'}`;
+    b.title = move
+      ? 'Verschieben: Einsortierte Originale werden beim Abschließen aus dem Quellordner entfernt. Klicken für Kopieren.'
+      : 'Kopieren: Originale bleiben im Quellordner. Klicken für Verschieben.';
+    b.setAttribute('aria-label', b.title);
+  }
+  $('#b-mode').onclick = () => {
+    sess.mode = sess.mode === 'move' ? 'copy' : 'move';
+    S.settings.lastMode = sess.mode;
+    saveSettings(S.settings);
+    A.save();
+    renderMode();
+    toast(
+      sess.mode === 'move'
+        ? 'Verschieben: Einsortierte Originale werden beim Abschließen entfernt'
+        : 'Kopieren: Originale bleiben im Quellordner',
+      '#9A9A9A'
+    );
+  };
+  renderMode();
   showIntro({ prev: keyLabel(keys.prev), next: keyLabel(keys.next), del: keyLabel(keys.del) });
 
   return {

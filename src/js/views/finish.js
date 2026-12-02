@@ -5,7 +5,7 @@ import { S, go } from '../state.js';
 import * as A from '../actions.js';
 import { saveSession } from '../store.js';
 import { bindFullscreenButton } from '../fullscreen.js';
-import { esc, $, $$, icons, keycap, fmtInt, fmtDuration, toast } from '../ui.js';
+import { esc, $, $$, icons, keycap, fmtInt, fmtBytes, fmtDuration, toast, confirmDialog } from '../ui.js';
 
 export function mount(root) {
   const sess = S.session;
@@ -18,12 +18,15 @@ export function mount(root) {
   // gelöschte Bilder jetzt endgültig in den Papierkorb des Systems
   A.flushDeleted().then(() => saveSession(sess));
 
+  const movedOut = Object.keys(sess.movedOut || {}).length;
   const stats = sess.targets.map((t) => {
     const entries = Object.entries(sess.copied).filter(([, c]) => c[t.path]);
+    // „Nochmal durchsehen“ geht nur mit Bildern, deren Original noch da ist
+    const here = S.items.filter((x) => sess.copied[x.id]?.[t.path]).length;
     const edited = entries.filter(([id]) => !A.isIdentity(A.editsOf(id))).length;
     const renamed = entries.filter(([, c]) => c[t.path].renamed).length;
     const extra = [edited && `${edited} bearbeitet`, renamed && `${renamed} umbenannt (_2)`].filter(Boolean).join(' · ');
-    return { t, n: entries.length, extra };
+    return { t, n: entries.length, extra, here };
   });
 
   const title = unseen.length
@@ -49,19 +52,20 @@ export function mount(root) {
               <span class="muted small">${s.n === 1 ? 'Bild' : 'Bilder'}${s.extra ? ' · ' + s.extra : ''}</span>
               <span class="path">${esc(s.t.path)}</span>
               <div class="row wrap"><button class="btn sm" data-open="${i}">Ordner öffnen</button>
-              ${s.n ? `<button class="btn sm ghost" data-pass="${i}">Nochmal durchsehen</button>` : ''}</div></div>`
+              ${s.here ? `<button class="btn sm ghost" data-pass="${i}">Nochmal durchsehen</button>` : ''}</div></div>`
             )
             .join('')}
         </div>
+        <div id="move"></div>
         <div class="card pad row wrap small" style="gap:10px 28px;color:var(--text2)">
-          <span>${fmtInt(copiedItems)} ${copiedItems === 1 ? 'Bild' : 'Bilder'} kopiert</span>
+          <span>${fmtInt(copiedItems + movedOut)} ${copiedItems + movedOut === 1 ? 'Bild' : 'Bilder'} einsortiert</span>
           ${deleted ? `<span>${fmtInt(deleted)} gelöscht (im Papierkorb)</span>` : ''}
           ${S.videos ? `<span>${fmtInt(S.videos)} ${S.videos === 1 ? 'Video' : 'Videos'} übersprungen</span>` : ''}
-          <span>Originale unverändert</span>
+          <span>${movedOut ? `${fmtInt(movedOut)} ${movedOut === 1 ? 'Original' : 'Originale'} aus dem Quellordner entfernt` : sess.mode === 'move' ? 'Originale noch im Quellordner' : 'Originale unverändert'}</span>
         </div>
         <div class="row wrap">
           <button class="btn primary lg" id="new">Neue Sitzung</button>
-          <button class="btn ghost lg" id="cont" title="Zurück zum zuletzt angezeigten Bild, alle Bilder">Zurück zum Sortieren</button>
+          ${alive.length ? '<button class="btn ghost lg" id="cont" title="Zurück zum zuletzt angezeigten Bild, alle Bilder">Zurück zum Sortieren</button>' : ''}
         </div>
       </div>
     </div>`;
@@ -76,8 +80,135 @@ export function mount(root) {
   };
 
   const unbindFs = bindFullscreenButton($('#fsbtn'), icons);
-  $('#back').onclick = () => toSorter('all', () => sess.index);
-  $('#cont').onclick = () => toSorter('all', () => sess.index);
+  $('#back').onclick = () => (alive.length ? toSorter('all', () => sess.index) : null);
+  if ($('#cont')) $('#cont').onclick = () => toSorter('all', () => sess.index);
+  if (sess.mode === 'move') renderMove();
+
+  // ---------------------------------------------------------------- Verschieben
+
+  /** Einsortierte Bilder (mindestens in einem Zielordner) mit ihren Originalen und Kopien. */
+  function moveCandidates() {
+    return S.items
+      .filter((x) => !A.isDeleted(x.id) && A.copiedPaths(x.id).length)
+      .map((x) => ({
+        id: x.id,
+        originals: x.files,
+        copies: A.copiedPaths(x.id).flatMap((p) => sess.copied[x.id][p].files || []),
+      }));
+  }
+
+  async function renderMove() {
+    const el = $('#move');
+    if (!el) return;
+    el.innerHTML = `<div class="card pad move-card"><span class="muted small">Prüfe die Kopien …</span></div>`;
+    let verdicts;
+    let trash = true;
+    try {
+      [verdicts, trash] = await Promise.all([api.moveCheck(moveCandidates()), api.hasTrash(sess.source)]);
+    } catch (e) {
+      el.innerHTML = `<div class="banner warn" style="box-shadow:none">${icons.warn}<span class="grow">Verschieben ist nicht möglich: ${esc(String(e))}</span></div>`;
+      return;
+    }
+    if (!$('#move')) return;
+    const ok = verdicts.filter((v) => v.ok);
+    const bad = verdicts.filter((v) => !v.ok);
+    const bytes = ok.reduce((n, v) => n + v.bytes, 0);
+    const unsorted = alive.length - verdicts.length;
+    if (!ok.length && !bad.length) {
+      // schon alles entfernt (steht unten in der Zusammenfassung) – oder noch nichts einsortiert
+      el.innerHTML = movedOut
+        ? ''
+        : `<div class="card pad move-card"><b>Verschieben</b><span class="muted small">Es ist noch kein Bild einsortiert – im Quellordner wird nichts entfernt.</span></div>`;
+      return;
+    }
+    const example = bad[0]?.missing?.[0];
+    el.innerHTML = `
+      <div class="card pad move-card">
+        <div class="row">${icons.moveMode}<b class="grow">Verschieben: Originale aus dem Quellordner entfernen</b></div>
+        <ul class="small">
+          ${ok.length ? `<li><b>${fmtInt(ok.length)}</b> ${ok.length === 1 ? 'einsortiertes Original' : 'einsortierte Originale'} (${fmtBytes(bytes)}) ${ok.length === 1 ? (trash ? 'kommt in den Papierkorb' : 'wird endgültig gelöscht') : trash ? 'kommen in den Papierkorb' : 'werden endgültig gelöscht'}</li>` : ''}
+          ${unsorted > 0 ? `<li>${fmtInt(unsorted)} nicht einsortierte ${unsorted === 1 ? 'Bild bleibt' : 'Bilder bleiben'} im Quellordner</li>` : ''}
+          ${bad.length ? `<li>${fmtInt(bad.length)} ${bad.length === 1 ? 'Original bleibt' : 'Originale bleiben'}, weil die Kopie fehlt, verändert ist oder nur bearbeitet kopiert wurde${example ? ` (z. B. ${esc(example)})` : ''}</li>` : ''}
+        </ul>
+        ${!trash && ok.length ? `<span class="mode-warn small">${icons.warn}<span>Der Quellordner liegt auf einer Speicherkarte, einem USB-Stick oder Netzlaufwerk. Dort gibt es keinen Papierkorb – das Entfernen lässt sich nicht rückgängig machen.</span></span>` : ''}
+        <div class="row wrap">
+          ${ok.length ? `<button class="btn danger" id="mv-go">${trash ? 'Originale in den Papierkorb' : 'Originale endgültig löschen'}</button>` : ''}
+          <button class="btn ghost" id="mv-keep" title="Doch kopieren: alle Originale bleiben im Quellordner">Originale behalten</button>
+        </div>
+      </div>`;
+    $('#mv-keep').onclick = () => {
+      sess.mode = 'copy';
+      saveSession(sess);
+      toast('Originale bleiben im Quellordner', '#9A9A9A');
+      go('finish');
+    };
+    const goBtn = $('#mv-go');
+    if (goBtn)
+      goBtn.onclick = async () => {
+        if (goBtn.disabled) return;
+        goBtn.disabled = true; // kein zweiter Durchgang durch Doppelklick
+        try {
+          await removeOriginals(trash);
+        } finally {
+          if (goBtn.isConnected) goBtn.disabled = false;
+        }
+      };
+  }
+
+  async function removeOriginals(trash) {
+    // kurz vor dem Entfernen noch einmal prüfen – seit dem Anzeigen kann sich etwas geändert haben
+    let verdicts;
+    try {
+      verdicts = await api.moveCheck(moveCandidates());
+    } catch (e) {
+      return toast('Prüfen fehlgeschlagen: ' + e, '#FF99A4');
+    }
+    const ok = verdicts.filter((v) => v.ok);
+    if (!ok.length) return renderMove();
+    const bytes = ok.reduce((n, v) => n + v.bytes, 0);
+    const one = ok.length === 1;
+    const n = `${fmtInt(ok.length)} ${one ? 'Original' : 'Originale'} (${fmtBytes(bytes)}) ${one ? 'wird' : 'werden'}`;
+    const yes = await confirmDialog({
+      title: trash ? 'Originale in den Papierkorb?' : 'Originale endgültig löschen?',
+      text: trash
+        ? `${n} aus »${sess.name}« in den Papierkorb verschoben. ${one ? 'Die Kopie' : 'Die Kopien'} in den Zielordnern ${one ? 'bleibt' : 'bleiben'}.`
+        : `${n} aus »${sess.name}« endgültig gelöscht – auf diesem Laufwerk gibt es keinen Papierkorb. ${one ? 'Die Kopie' : 'Die Kopien'} in den Zielordnern ${one ? 'bleibt' : 'bleiben'}.`,
+      ok: trash ? 'In den Papierkorb' : 'Endgültig löschen',
+      danger: true,
+      safe: true,
+    });
+    if (!yes) return;
+    const byId = new Map(S.items.map((x) => [x.id, x]));
+    const paths = ok.flatMap((v) => byId.get(v.id)?.files || []);
+    let res;
+    try {
+      res = await api.removeOriginals(paths, !trash);
+    } catch (e) {
+      return toast('Entfernen fehlgeschlagen: ' + e, '#FF99A4');
+    }
+    const failed = new Set(res.failed);
+    sess.movedOut ||= {};
+    const gone = new Set();
+    for (const v of ok) {
+      const files = byId.get(v.id)?.files || [];
+      if (files.every((f) => !failed.has(f))) {
+        sess.movedOut[v.id] = Date.now();
+        gone.add(v.id);
+      }
+    }
+    // entfernte Bilder gibt es im Quellordner nicht mehr
+    S.items = S.items.filter((x) => !gone.has(x.id));
+    sess.total = S.items.length;
+    sess.index = Math.min(sess.index, Math.max(0, S.items.length - 1));
+    await saveSession(sess);
+    toast(
+      failed.size
+        ? `${fmtInt(gone.size)} Originale entfernt, ${fmtInt(failed.size)} Dateien ließen sich nicht entfernen`
+        : `✓ ${fmtInt(gone.size)} ${gone.size === 1 ? 'Original' : 'Originale'} ${trash ? 'im Papierkorb' : 'gelöscht'}`,
+      failed.size ? '#FFB454' : '#6CCB5F'
+    );
+    go('finish');
+  }
   // „Weiter durchsehen“: genau die noch ungesehenen Bilder als Filter öffnen
   $('#unseen') &&
     ($('#unseen').onclick = () => {

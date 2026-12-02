@@ -72,6 +72,10 @@ export const api = {
   reapply: (req, stem) => invoke('reapply_edits', { req, stem }),
   removeFiles: (paths) => invoke('remove_files', { paths }),
   trashFiles: (paths) => invoke('trash_files', { paths }),
+  // Verschieben: Kopien prüfen, Papierkorb vorhanden?, Originale entfernen
+  moveCheck: (items) => invoke('move_check', { items }),
+  hasTrash: (path) => invoke('has_trash', { path }),
+  removeOriginals: (paths, permanent) => invoke('remove_originals', { paths, permanent }),
   stageDelete: (root, files) => invoke('stage_delete', { root, files }),
   restoreDelete: (moves) => invoke('restore_delete', { moves }),
   flushDeleted: (root) => invoke('flush_deleted', { root }),

@@ -6,6 +6,10 @@ anlegen – genau die Nummer aus `src-tauri/Cargo.toml`, ohne „v“.
 
 ## 1.3.1
 
+### Neu
+
+- **Verschieben statt Kopieren:** Auf dem Startbildschirm wählst du jetzt zwischen *Kopieren* (Originale bleiben im Quellordner) und *Verschieben*. Beim Verschieben sortierst du wie gewohnt; erst beim Abschließen entfernt ShotSort die einsortierten Originale aus dem Quellordner – und nur die, deren Kopie nachweislich unverändert in einem Zielordner liegt. Sie kommen in den Papierkorb; auf Speicherkarten, USB-Sticks und Netzlaufwerken (dort gibt es keinen) weist ShotSort deutlich darauf hin, dass endgültig gelöscht wird. Während der Sitzung lässt sich unten in der Leiste jederzeit umstellen, und beim Abschließen kann man sich noch für „Originale behalten“ entscheiden.
+
 ### Behoben
 
 - **Farben fehlten in der installierten App:** Die Farben der Zielordner, die Kopier-Punkte in der Filmleiste und das Ordner-Symbol oben links wurden seit 1.2.0 in der installierten Version nicht angezeigt (nur grau bzw. gar nicht). Ursache war eine Sicherheitseinstellung beim Bauen der App, die Farbangaben direkt im Seitenaufbau blockierte.

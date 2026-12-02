@@ -501,6 +501,27 @@ async fn remove_files(paths: Vec<String>) -> Result<(), String> {
     .await
 }
 
+/// Verschieben: Liegen alle Originale als unveränderte Kopie in einem Zielordner?
+#[tauri::command]
+async fn move_check(items: Vec<files::MoveItem>) -> Result<Vec<files::MoveVerdict>, String> {
+    blocking(move || Ok(files::move_check(&items))).await
+}
+
+/// Hat das Laufwerk einen Papierkorb? (Speicherkarte, USB-Stick, Netzlaufwerk: nein)
+#[tauri::command]
+async fn has_trash(path: String) -> Result<bool, String> {
+    blocking(move || Ok(files::has_trash(&path))).await
+}
+
+/// Verschieben: einsortierte Originale entfernen (Papierkorb, bzw. endgültig, wo es keinen gibt)
+#[tauri::command]
+async fn remove_originals(
+    paths: Vec<String>,
+    permanent: bool,
+) -> Result<files::RemoveResult, String> {
+    blocking(move || Ok(files::remove_originals(&paths, permanent))).await
+}
+
 #[tauri::command]
 async fn trash_files(paths: Vec<String>) -> Result<(), String> {
     blocking(move || files::trash_files(&paths)).await
@@ -706,6 +727,9 @@ pub fn run() {
             reapply_edits,
             remove_files,
             trash_files,
+            move_check,
+            has_trash,
+            remove_originals,
             stage_delete,
             restore_delete,
             flush_deleted,

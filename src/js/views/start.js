@@ -23,8 +23,11 @@ export function mount(root) {
     // Nur beim Zurückgehen aus der laufenden Sitzung bleiben ihre Ziele stehen.
     targets: (S.session?.targets || []).map((t) => ({ ...t })),
   };
+  // Kopieren oder verschieben: die zuletzt gewählte Art, beim Zurückgehen die der laufenden Sitzung
+  draft.mode ||= S.session?.mode || st.lastMode || 'copy';
+  let srcTrash = true; // hat das Laufwerk des Quellordners einen Papierkorb?
   const toSettings = () => {
-    S.startDraft = { source: draft.source, targets: draft.targets };
+    S.startDraft = { source: draft.source, targets: draft.targets, mode: draft.mode };
     S.returnTo = 'start';
     go('settings');
   };
@@ -54,13 +57,14 @@ export function mount(root) {
             <label class="row small sub-opt" title="Auch Bilder in Unterordnern einlesen – Kameras legen sie oft in Ordnern wie 100CANON oder 101CANON ab"><input type="checkbox" id="o-sub"> Unterordner einbeziehen</label>
           </div>
           <div class="section">
-            <div class="row wrap"><h2 class="step-h"><span class="step" id="step2">2</span>Zielordner festlegen</h2><span class="muted small grow">Taste 1–9 kopiert dorthin</span>
+            <div class="row wrap"><h2 class="step-h"><span class="step" id="step2">2</span>Zielordner festlegen</h2><span class="muted small grow">Taste 1–9 sortiert dorthin</span>
               <button class="btn sm" id="quick" title="Ordner für dieses Shooting mit deinen gewohnten Zielordnern anlegen">${icons.folder} Schnellstart</button></div>
             <div class="card" id="targets"></div>
             <button class="btn ghost add-target" id="add">+ Zielordner hinzufügen</button>
           </div>
           <div class="section">
           <h2 class="step-h"><span class="step" id="step3">3</span>Starten</h2>
+          <div class="mode-pick" id="mode" role="radiogroup" aria-label="Kopieren oder verschieben"></div>
           <div class="row" style="gap:16px">
             <button class="btn primary lg" id="start">Sortieren starten</button>
             <span class="muted small" id="start-hint"></span>
@@ -133,7 +137,13 @@ export function mount(root) {
 
   // ---------------------------------------------------------------- Quelle
 
+  let trashFor;
   function renderSource() {
+    // Papierkorb-Hinweis beim Verschieben: nur nachsehen, wenn sich der Quellordner geändert hat
+    if (draft.source !== trashFor) {
+      trashFor = draft.source;
+      checkTrash();
+    }
     const el = $('#source');
     if (!draft.source) {
       // eingesteckte Speicherkarte direkt anbieten
@@ -345,11 +355,53 @@ export function mount(root) {
     $('#start').title = canStart() ? `Sortieren starten (${keyLabel('Enter')})` : '';
   }
 
+  // ---------------------------------------------------------------- Kopieren oder verschieben
+
+  function renderMode() {
+    const el = $('#mode');
+    if (!el) return;
+    const opt = (mode, icon, title, text) => `
+      <button class="mode-card${draft.mode === mode ? ' on' : ''}" data-mode="${mode}" role="radio" aria-checked="${draft.mode === mode}">
+        <span class="mode-ico">${icon}</span>
+        <span class="mode-txt"><b>${title}</b><span class="muted small">${text}</span></span>
+      </button>`;
+    el.innerHTML =
+      opt('copy', icons.copyMode, 'Kopieren', 'Originale bleiben im Quellordner') +
+      opt('move', icons.moveMode, 'Verschieben', 'Einsortierte Originale werden beim Abschließen aus dem Quellordner entfernt') +
+      (draft.mode === 'move' && draft.source && !srcTrash
+        ? `<span class="mode-warn small">${icons.warn}<span>Der Quellordner liegt auf einer Speicherkarte, einem USB-Stick oder Netzlaufwerk. Dort gibt es keinen Papierkorb – die Originale werden beim Abschließen endgültig gelöscht.</span></span>`
+        : '');
+    $$('[data-mode]', el).forEach(
+      (b) =>
+        (b.onclick = () => {
+          draft.mode = b.dataset.mode;
+          st.lastMode = draft.mode;
+          saveSettings(st);
+          renderMode();
+        })
+    );
+  }
+
+  async function checkTrash() {
+    const src = draft.source;
+    srcTrash = true;
+    if (src) {
+      try {
+        const t = await api.hasTrash(src);
+        if (draft.source === src) srcTrash = t;
+      } catch {
+        /* älterer Rust-Teil: kein Hinweis */
+      }
+    }
+    renderMode();
+  }
+
   async function start() {
     if (!canStart()) return;
     const sess = (await loadSession(draft.source)) || newSession(draft.source);
     if (sess.done) Object.assign(sess, { done: false, index: 0 });
     sess.targets = draft.targets.map((t) => ({ ...t }));
+    sess.mode = draft.mode;
     delete st.lastTargets;
     delete st.lastSetup;
     saveSettings(st);
@@ -459,6 +511,7 @@ export function mount(root) {
     toast(`»${folderName(path)}« als Zielordner ${key} hinzugefügt`);
   }).then((un) => (unlistenDrop = un));
 
+  renderMode();
   renderSource();
   renderTargets();
   renderRecent();
