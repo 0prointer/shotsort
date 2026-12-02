@@ -431,7 +431,16 @@ pub fn remove_originals(paths: &[String], permanent: bool) -> RemoveResult {
         for chunk in paths.chunks(50) {
             let list: Vec<String> = chunk.to_vec();
             match trash_files(&list) {
-                Ok(()) => removed += list.iter().filter(|p| !Path::new(p).exists()).count(),
+                // Erfolg gemeldet – trotzdem nachsehen: Was noch da ist, gilt als nicht entfernt
+                Ok(()) => {
+                    for p in &list {
+                        if Path::new(p).exists() {
+                            failed.push(p.clone());
+                        } else {
+                            removed += 1;
+                        }
+                    }
+                }
                 Err(_) => {
                     for p in chunk {
                         match trash_files(std::slice::from_ref(p)) {

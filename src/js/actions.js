@@ -171,7 +171,7 @@ export function setMove(id, move) {
   changed();
 }
 
-let multiHintShown = false;
+let multiHintShown = null; // Sitzung, in der der Hinweis schon kam
 
 async function copyToNow(it, target, { quiet = false, move = null } = {}) {
   if (S.session.copied[it.id]?.[target.path]) {
@@ -206,9 +206,9 @@ async function copyToNow(it, target, { quiet = false, move = null } = {}) {
     const multi = rec.move && copiedPaths(it.id).length > 1;
     if (res.status === 'already') toast(`${target.name}: lag schon dort`, target.color);
     else if (res.renamed) toast(`✓ ${target.name} · Name war belegt → ${res.stem}`, target.color);
-    else if (multi && !multiHintShown) {
+    else if (multi && multiHintShown !== S.session) {
       // einmal pro Sitzung erklären, was „in mehrere Ordner verschieben“ bedeutet
-      multiHintShown = true;
+      multiHintShown = S.session;
       toast(`✓ ${target.name} · Das Bild liegt dann in ${copiedPaths(it.id).length} Ordnern, das Original wird beim Abschließen entfernt`, target.color);
     } else toast(`✓ ${target.name} · ${exts(res.files)}`, target.color);
   }
@@ -353,6 +353,12 @@ async function undoNow() {
   const a = S.undo.pop();
   if (!a) {
     toast('Nichts zum Rückgängigmachen', '#9A9A9A');
+    return;
+  }
+  // Original schon aus dem Quellordner entfernt (Verschieben)? Dann ist die Kopie das einzige
+  // Exemplar – sie darf auf keinen Fall durch „Rückgängig“ gelöscht werden
+  if (S.session?.movedOut?.[a.id]) {
+    toast('Das Original wurde schon entfernt – das lässt sich nicht mehr rückgängig machen', '#FFB454');
     return;
   }
   const idx = indexOfId(a.id);

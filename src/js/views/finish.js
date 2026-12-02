@@ -200,8 +200,10 @@ export function mount(root) {
         gone.add(v.id);
       }
     }
-    // entfernte Bilder gibt es im Quellordner nicht mehr
+    // entfernte Bilder gibt es im Quellordner nicht mehr – und ihr Einsortieren lässt sich nicht
+    // mehr rückgängig machen (das würde die nun einzige Kopie löschen)
     S.items = S.items.filter((x) => !gone.has(x.id));
+    S.undo = S.undo.filter((a) => !gone.has(a.id));
     sess.total = S.items.length;
     sess.index = Math.min(sess.index, Math.max(0, S.items.length - 1));
     await saveSession(sess);
@@ -236,7 +238,7 @@ export function mount(root) {
   return {
     unmount: unbindFs,
     onKey(e) {
-      if (e.key === 'Escape') toSorter('all', () => sess.index);
+      if (e.key === 'Escape' && alive.length) toSorter('all', () => sess.index);
     },
   };
 }
