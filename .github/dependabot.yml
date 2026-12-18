@@ -1,0 +1,8 @@
+# Hält die festgenagelten GitHub Actions in .github/workflows aktuell:
+# Dependabot schlägt einmal im Monat per Pull Request neue Commit-Hashes vor.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
