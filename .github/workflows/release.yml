@@ -38,7 +38,7 @@ jobs:
       release_id: ${{ steps.draft.outputs.id }}
       matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Bricht sofort ab, wenn die Nummer nicht passt oder es diese Version schon gibt.
       - name: Version prüfen
@@ -133,7 +133,7 @@ jobs:
       fail-fast: false # Linux-Fehler bricht Windows nicht ab (und umgekehrt) – veröffentlicht wird trotzdem nur, wenn alle grün sind
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Linux-Bibliotheken installieren
         if: runner.os == 'Linux'
